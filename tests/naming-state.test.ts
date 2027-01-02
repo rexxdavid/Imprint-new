@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {namingProviders} from "../src/lib/naming-engine/providers";
 import { initialMemory, type AvaMemory } from "../src/lib/ava-supervisor";
+import { reassessInterview } from "../src/lib/ava-reassessment";
+import { publicQuery } from "../src/lib/strategy-topic";
 import { approved, fromReport } from "../src/lib/naming-engine/brief";
 import {clientTestingEnv} from "./helpers/client-testing";
 import { blank, changeNaming, fresh, namingInputs, project, NAMING_LEASE_MS, type NamingState } from "../src/lib/naming-state";
@@ -349,4 +351,46 @@ test("cultural naming accepts a customer's choice across scripts without substit
     assert.equal(s.pending?.brief.language,language);
     assert.equal(s.pending?.choices.language?.value,language);
   }
+});
+
+
+test("Public research takes only an explicit category and current market from a reviewed compound answer",()=>{
+  const m={...initialMemory(),done:true,focus:"",question:""};
+  const answer="I make affordable, ready-to-wear clothes for young women who struggle to find stylish workwear that fits properly. I currently sell through Instagram and deliver across Lagos.";
+  m.turns.push({id:1,question:"What are you making?",focus:"brand",answer,mode:"voice",assessment:[],reviewRequired:true});
+  const checked=reassessInterview(m)!;
+  const inputs=namingInputs(checked);
+  assert.equal(inputs.suggested.subcategory,"clothing");
+  assert.equal(inputs.suggested.market,"Lagos");
+  // Strategy shows this exact string for approval before public research.
+  assert.equal(publicQuery(inputs.suggested.subcategory,inputs.suggested.market),"clothing Lagos");
+  assert.equal(checked.turns[0].answer,answer);
+});
+
+test("Ava proposes fixed public category words for explicit offers and leaves unrelated or private matches blank",()=>{
+  const suggest=(quote:string,field="offer",status:"confirmed"|"partial"|"planned"="confirmed")=>{
+    const m={...initialMemory(),done:true};
+    add(m,field,status,quote);
+    return namingInputs(m).suggested.subcategory;
+  };
+  for(const [quote,category] of [
+    ["We make workwear for restaurant staff.","workwear"],
+    ["We sell ready-to-wear clothes for coffee shops.","clothing"],
+    ["Ìlérí makes body oil and shea–baobab balm.","body oil"],
+    ["We sell body oils in amber glass.","body oil"],
+    ["Ìlérí is a body care brand.","body care"],
+    ["Dawnfold sells coffee beans and drip bags.","coffee"],
+    ["Coffee drip bags and whole beans.","Coffee"],
+    ["We build coffee tables.","coffee tables"],
+  ])assert.equal(suggest(quote),category,quote);
+  for(const quote of [
+    "We make clothes racks.","We sell whole beans and drip bags.","We make body oil bottles.",
+    "We sell coffee bean grinders.","We print labels for body care brands.","We repair clothes.",
+    "We no longer make workwear.","We might sell body oil.","We don't sell clothes.",
+    "We sell body care. Keep this private.","A private workwear project.","Our brand is called Body Oil.",
+  ])assert.equal(suggest(quote),"",quote);
+  assert.equal(suggest("Body care brands.","audience"),"");
+  assert.equal(suggest("They struggle to find workwear.","need"),"");
+  assert.equal(suggest("Body oil.","offer","partial"),"");
+  assert.equal(suggest("We plan to make workwear.","offer","planned"),"workwear");
 });

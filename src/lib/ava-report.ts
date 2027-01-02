@@ -149,6 +149,10 @@ export function reportText(report: AvaReport) {
   if (readiness.gaps.length) lines.push("Missing support  ·  "+readiness.gaps.join(", "));
   if (readiness.conflict) lines.push("Resolve conflicting answers before using the draft.");
   if (report.simulated) lines.push("Simulated providers. No billable activity.");
+  if(m.review?.previous.length){
+    lines.push("","CORRECTIONS · EARLIER WORDING");
+    for(const e of m.review.previous)lines.push("Answer "+e.turn+" · "+e.answer);
+  }
   if (m.topUp?.length) {
     lines.push("", "AFTER THE INTERVIEW · FOUNDER NOTES", "Review these details before revising the draft. The original score reflects the interview alone.");
     for (const [i,item] of m.topUp.entries()) lines.push("Follow-up "+(i+1)+" · "+fieldName(item.field)+"  ·  "+item.question, "Founder  ·  "+item.answer);

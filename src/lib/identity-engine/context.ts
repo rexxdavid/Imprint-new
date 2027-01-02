@@ -151,6 +151,9 @@ export function privateReviewEvidence(inputs:ReturnType<typeof namingInputs>, se
 
 export function buildSharedIdentityContext(input: PrivateReviewEvidence & {
   session_id: string;
+  // The server has already verified this finalist against the approved
+  // Naming round. Registration does not receive the other candidate names.
+  registeredFinalist?:string;
   memory?: AvaMemory;
   naming?: NamingState | null;
   dna?: DnaSnapshot;
@@ -162,7 +165,8 @@ export function buildSharedIdentityContext(input: PrivateReviewEvidence & {
   previous?: SharedIdentityContext;
 }): { context: SharedIdentityContext; name_profile: ReturnType<typeof buildNameIntelligenceProfile> } {
   const dna = dnaFromMemory(input.memory, input.dna);
-  const resolved = resolveApprovedName(input);
+  const finalist=publishable(input.registeredFinalist)?.trim();
+  const resolved = finalist ? {name:finalist.normalize("NFC"),source:"naming_finalist" as const} : resolveApprovedName(input);
   const intake = input.intake ?? intakeFromMemory(input.memory);
   const locks = normalizeIntakeLocks(intake);
   const dnaDigest = digestOf(dna);

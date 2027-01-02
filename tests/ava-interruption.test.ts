@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { AvaAudio, ConversationAudio, type AudioPhase } from "../components/ava-audio";
+import { AUDIO_LIMIT_SECONDS, AVA_CLOSING_LINE } from "../src/lib/ava-voice-policy";
 
 const tick=()=>new Promise<void>(resolve=>setImmediate(resolve));
 const rate=24000;
@@ -67,7 +68,7 @@ function rig(t:TestContext,clientStream=true,recorded=false) {
   let paced:(()=>void)|undefined;
   replace("performance",{now:()=>wall});
   replace("window",Object.assign(new EventTarget(),{isSecureContext:true,AudioContext:Context,
-    setTimeout(fn:()=>void,ms:number){if(ms===100){paced=fn;return 1;}if(ms===25000)fireLimit=fn;return 2;},
+    setTimeout(fn:()=>void,ms:number){if(ms===100){paced=fn;return 1;}if(ms===AUDIO_LIMIT_SECONDS*1000)fireLimit=fn;return 2;},
     clearTimeout(id:number){if(id===1)paced=undefined;},
   }));
   replace("document",page);
@@ -98,7 +99,9 @@ function rig(t:TestContext,clientStream=true,recorded=false) {
     packets.at(-1)!.push(body);
     return Response.json({listening:true});
   });
+  let starts=0;
   const app=new AvaAudio<{revision:number;done?:boolean}>({
+    onAnswerStarted:()=>{starts++;},
     onPhase:p=>phases.push(p),onLevel(){},onError:e=>errors.push(e),
     onCutoff:streamed=>cutoffs.push(streamed),onHesitation:value=>hesitations.push(value),
     onEvent:event=>{if(event.type==="done") revisions.push(event.state.revision);},
@@ -122,8 +125,8 @@ function rig(t:TestContext,clientStream=true,recorded=false) {
     emit({type:"started"}); emit({type:"stopped"});
     emit({type:"audio",data:spoken});
   }
-  function saved(revision:number,done=false) {
-    emit({type:"done",state:{revision,done}});
+  function saved(revision:number,done=false,outcome="complete") {
+    emit({type:"done",state:{revision,done,receipts:[{mode:"voice",outcome}]}});
     controller.close();
   }
   return {app,pending,feed,emit,saved,reply,stop,page,sources,opens,revisions,packets,errors,phases,
@@ -131,7 +134,7 @@ function rig(t:TestContext,clientStream=true,recorded=false) {
     advance(ms:number){wall+=ms;const send=paced;paced=undefined;send?.();},
     startPlayback(){ now=sources.at(-1)!.at; },
     finishPlayback(){ now=sources.at(-1)!.at+1.3;sources.at(-1)!.node.onended?.(); },
-    counts:()=>({cut,acquisitions,stops})};
+    starts:()=>starts,counts:()=>({cut,acquisitions,stops})};
 }
 
 test("a long interruption drains within the per-stream burst budget and retains ending silence",async t=>{
@@ -157,8 +160,70 @@ test("a long interruption drains within the per-stream burst budget and retains 
     await tick();
     assert.ok(sent()<=(elapsed+6500)*48);
   }
-  assert.deepEqual(Buffer.concat(r.packets[1]),Buffer.concat([pcm(user,22600),pcm(silence,2400)]));
+  assert.deepEqual(Buffer.concat(r.packets[1]),Buffer.concat([pcm(user,22600),pcm(silence,2600)]));
   assert.deepEqual(r.errors,[]);
+});
+
+test("a 32-second recorded answer keeps the final phrase and reports speech onset just once",async t=>{
+  const r=rig(t,false,true);
+  await r.pending;
+  r.feed(silence,500);
+  assert.equal(r.starts(),0);
+  r.feed(user,32_000);
+  assert.deepEqual(r.cutoffs,[]);
+  assert.equal(r.starts(),1);
+  r.feed(user,500);
+  r.feed(silence,2000);
+  await tick();
+  assert.equal(r.starts(),1);
+  assert.equal(r.recordedBodies.length,1);
+  assert.ok(r.recordedBodies[0].length>32_000*48);
+  assert.ok(r.recordedBodies[0].includes(pcm(user,500)));
+  assert.deepEqual(r.errors,[]);
+});
+
+test("closing speech drains without another recording or an accidental interruption",async t=>{
+  const r=rig(t);
+  await tick();
+  r.finishPlayback();
+  r.feed(silence,500);
+  r.feed(user,650);
+  await tick();
+  assert.equal(r.starts(),1);
+  r.emit({type:"started"});
+  r.emit({type:"stopped"});
+  r.emit({type:"text",delta:AVA_CLOSING_LINE});
+  r.emit({type:"audio",data:spoken});
+  await tick();
+  r.startPlayback();
+  r.feed(user,700);
+  r.saved(2,true);
+  await tick();
+  assert.equal(r.starts(),1);
+  assert.equal(r.counts().cut,0);
+  assert.equal(r.counts().stops,1);
+  r.finishPlayback();
+  await r.pending;
+  assert.deepEqual(r.opens,[1]);
+  assert.deepEqual(r.errors,[]);
+  assert.deepEqual(r.revisions,[1,2]);
+});
+
+for(const outcome of ["speech_drift","audio_interrupted"])test("a withheld reply still publishes the saved state once for device playback: "+outcome,async t=>{
+  const r=rig(t);
+  await tick();
+  r.startPlayback();
+  r.feed(user,600);
+  await tick();
+  r.emit({type:"started"});
+  r.emit({type:"stopped"});
+  r.saved(2,false,outcome);
+  await r.pending;
+  assert.deepEqual(r.errors,[]);
+  assert.equal(r.starts(),1);
+  assert.deepEqual(r.opens,[1]);
+  assert.equal(r.counts().stops,1);
+  assert.deepEqual(r.revisions,[1,2]);
 });
 
 test("speaking over the greeting silences it, keeps one microphone and preserves the first syllable",async t=>{
@@ -324,7 +389,7 @@ for(const timerFirst of [true,false])test("a recorded cutoff never submits a par
   const r=rig(t,false,true);
   await r.pending;
   r.feed(silence,500);
-  r.feed(user,24490);
+  r.feed(user,AUDIO_LIMIT_SECONDS*1000-510);
   if(timerFirst)r.fireLimit();
   r.feed(user,10);
   r.fireLimit();
@@ -343,7 +408,7 @@ test("a continuous cutoff closes the microphone and never purchases another wind
   r.startPlayback();
   r.feed(user,800);
   await tick();
-  r.feed(user,25000);
+  r.feed(user,AUDIO_LIMIT_SECONDS*1000);
   await tick();
   r.feed(user,400);
   assert.deepEqual(r.cutoffs,[true]);
@@ -362,7 +427,7 @@ test("an overlong interruption waits for the prior receipt without dispatching t
   r.reply();
   await tick();
   r.startPlayback();
-  r.feed(user,25200);
+  r.feed(user,AUDIO_LIMIT_SECONDS*1000+200);
   assert.equal(r.counts().stops,1);
   assert.deepEqual(r.opens,[1]);
   assert.deepEqual(r.cutoffs,[]);

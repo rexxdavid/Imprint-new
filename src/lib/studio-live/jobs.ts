@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import {boardContext} from "./board-strategy";
+import {BoardReviewRequired} from "./board-review";
 import {assertPublicCopy,PublicationCopyRejected,unsafeStudioEdition} from "./publication";
 import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
@@ -143,7 +144,8 @@ async function produceStep(project:Project,data:RunData,publicTopic:string,confi
         // Never regenerate or retry automatically. Keep all three artworks
         // available so the founder can choose a different direction.
         if(!(error instanceof Error)||error.message!=="board_review_required")throw error;
-        return {...data,state:step({type:"review_board"})};
+        return {...data,state:step({type:"review_board",
+          ...(brief.planning?.brandMemory?.length&&error instanceof BoardReviewRequired?{issues:error.issues}:{})})};
       }
     }
     case "applications":return {...data,state:step({type:"applications",applications:await director.applications(brief,state)})};

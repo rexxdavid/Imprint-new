@@ -1176,3 +1176,31 @@
 @media (prefers-reduced-motion:no-preference) {
   .page[data-stage="welcome"] .layout {animation:avaArrive .28s var(--ease) both}
 }
+
+/* The founder reads the actual exchange in full, including on narrow screens. */
+.answerReview[data-transcript] .reviewSpread {align-items:start}
+.answerReview[data-transcript] .reviewNotes [data-testid="review-row-value"] {
+  white-space:pre-wrap;overflow-wrap:anywhere;text-overflow:clip;line-height:1.5;
+}
+.answerReview[data-transcript] .reviewNotes button {
+  border:1px solid var(--ava-line);border-radius:18px;margin-block:12px;padding:18px;gap:14px;
+}
+.answerReview[data-transcript] .reviewNotes strong {overflow-wrap:anywhere}
+.answerReview[data-transcript] .reviewLead small {display:block;margin-top:12px;color:var(--ava-muted)}
+.quickCheck {max-width:620px;margin:0 auto;padding-block:clamp(32px,7svh,78px);min-height:calc(100dvh - var(--recap-top))}
+.page .quickCheck h1 {font:460 clamp(36px,5vw,64px)/1.05 "Newsreader",Georgia,serif;letter-spacing:-.045em;margin-block:18px 28px;outline:none}
+.quickCheck textarea {width:100%;min-height:118px;resize:vertical;padding:16px;border:1px solid var(--ava-line);border-radius:16px;font:inherit;background:white}
+.quickCheck .reviewActions {margin-top:24px;flex-wrap:wrap}
+@media(min-width:821px){
+  .answerReview[data-transcript] .reviewLead {position:sticky;top:calc(var(--recap-top) + 28px)}
+}
+@media(max-width:820px){
+  .quickCheck .reviewSphere {position:relative;margin-left:0}
+  .answerReview[data-transcript] .reviewLead {width:100%}
+  .answerReview[data-transcript] .reviewNotes button {padding:15px}
+  .answerReview[data-transcript]>.reviewActions {padding-bottom:max(14px,env(safe-area-inset-bottom))}
+}
+@media(max-width:400px){
+  .answerReview[data-transcript]>.reviewActions button:not(.primary) {max-width:104px;text-align:left}
+  .quickCheck .reviewActions button.primary {flex-basis:100%}
+}

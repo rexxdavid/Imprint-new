@@ -1,5 +1,10 @@
 // Public Ava and older direct interviews have separate shortcuts. Invitation
 // credentials can also exist under the old key, so always check their scope.
+export const STORE = "imprint-discovery-v146";
+export const inviteStore = (code: string) => code ? STORE + ":invite:" + code : STORE;
+export const PUBLIC_STORE = STORE + ":public-ava";
+export const PUBLIC_LOCATION = "public:ava";
+
 type ResumeStore = Pick<Storage, "getItem" | "removeItem">;
 function browserStore(): ResumeStore | null {
   try { return window.localStorage; } catch { return null; }

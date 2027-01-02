@@ -112,7 +112,8 @@ function prepare(project:LogoProject,state:IdentityState,selection:Selection,dec
   };
   const reconstruction=inspection?inspectTrackC(artwork,inspection):artwork;
   const selected_logo=versionRef("logo-primary",1,{svg:logo});
-  const initial=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,buying:project.buying,
+  const initial=buildSharedIdentityContext({session_id:sessionId,buying:project.buying,
+    ...(project.sharedSource&&project.nameSource==="naming"?{registeredFinalist:name}:{supplied_name:name}),
     launch:project.launch,character_notes:project.character_notes,
     dna:{audience:brief.audience,positioning:brief.positioning,personality:[brief.personality].filter(Boolean),
       industry:brief.business,applications:[brief.use].filter(Boolean)},

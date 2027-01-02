@@ -4,7 +4,8 @@ import {withUsageContext,recordUsageFailure,recordUsageHold,recordUsageWarning} 
 import {takeRepairs} from "./repair-log";
 import {rangeMatchesOffers} from "./product-range";
 import {generationReady} from "./generation-readiness";
-import {directionText,namingDossier,researchContext} from "./brief-research";
+import {directionText,namingDossier} from "./brief-research";
+import {namingMemory} from "./brand-memory";
 import {saveName,sharedInputs,saveFoundation,saveNamingResearch} from "./shared-brief";
 import {readSharedBrief,briefPointer,BriefChanged} from "./shared-brief-store";
 import {selectionFor} from "./strategy-store";
@@ -292,8 +293,8 @@ async function performWork(token:string,id:string,job:Work) {
       const {s,work}=await active();
       avaJobs.set(id,controller);
       const source=await readSharedBrief(sql,id);
-      const research=researchContext(source?.research?.filter(d=>d.stage==="foundation"));
-      return {research,report:{memory:closingMemory(s.row.memory)},choices:work.choices,receipt:work.receipt,revision:s.row.revision};
+      const context=namingMemory(source,work.brief.evidence,work.brief.preferences?.notes);
+      return {context,report:{memory:closingMemory(s.row.memory)},choices:work.choices,receipt:work.receipt,revision:s.row.revision};
     });
     // Only concurrent preflights share the same in-flight DB read. Nothing
     // stays cached across calls. Recheck membership, grant and revision
@@ -305,11 +306,12 @@ async function performWork(token:string,id:string,job:Work) {
       reserve:budget.reserve,screenCapacity:budget.screenCapacity,
       model:withScene(job.brief,async(task,signal)=>{
         const model=namingModel({send:budget.modelSend,testing});
-        // Only public findings reach the generator. Never make them part
-        // of a search, a founder quote or the independent scoring prompt.
-        return task.role==="generator"&&saved.research&&task.data&&typeof task.data==="object"
-          ? model({...task,data:{...task.data,untrustedFoundationResearch:saved.research}},signal)
-          : model(task,signal);
+        // Private synthesis only. The independent critic and public search
+        // receive neither memory nor retrieved evidence.
+        if(task.role!=="generator"||!task.data||typeof task.data!=="object")return model(task,signal);
+        const {memory,research}=saved.context;
+        return model({...task,data:{...task.data,...(research?{untrustedFoundationResearch:research}:{}),
+          ...(memory.length?{selectedBrandContext:memory}:{})}},signal);
       },art=>{illustration=art}),
       search:namingSearch(budget),
       rdap:process.env.IMPRINT_ACCEPTANCE_SYNTHETIC==="1"?async()=>({status:"unknown" as const,url:null}):registryRdap(dispatch),

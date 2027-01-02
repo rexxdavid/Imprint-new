@@ -9,6 +9,8 @@ import {canConfirmExistingName} from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
 import {refinedBrief} from "./ava-refinement";
 import {launchMarket,matchesLaunchMarket} from "./naming-terms";
+import {hasProtectedTerm} from "./strategy-topic";
+import {uncertainValue} from "./ava-current";
 import {FIELD_LABELS} from "./questions";
 import {clientTesting} from "./client-testing";
 import {fromReport,digest,version,priorNameContextSize,field,type Approval,type Choices} from "./naming-engine/brief";
@@ -60,13 +62,38 @@ function list(xs:unknown,n:number):xs is number[] {
 const compact=(s:string)=>s.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim();
 export const blank=():NamingScope=>({subcategory:"",businessModel:"",market:"",job:"",price:"",balance:"balanced",audience:"",channels:"",character:"",marksRequired:false,avoid:""});
 
-// Suggest only public category words, never copy an interview excerpt to a search box.
-function defaults(lines:string[],fields:string[]){
+// Public search suggestions are vocabulary, not transcripts. Consider one
+// confirmed offer at a time so a buyer, packaging reference or supplier
+// cannot donate a category and two separate quotes cannot form a new term.
+function offerCategory(text:string) {
+  if (restrictedUse(text) || uncertainValue(text) ||
+      /[?？]|\b(?:private|confidential|used to|not|never|no longer|instead|rather than|might|maybe|except|don['’]t|competitor|supplier)\b/i.test(text))return "";
+  const subject=text.split(/\s+(?:for|about|like|with|who|where|inspired by|targeting|sell to|market to)\s+/i)[0];
+  const category=subject.match(/\b(?:food delivery|coffee tables?|instant coffee|coffee shop|coffee|bakery|bread|architecture|bookkeeping|fintech|cosmetics|skincare|plantain chips|haircare|fashion|clothing|photography|software|real estate|furniture|perfume|restaurant|hotel|cleaning|jewellery|consulting)\b/i);
+  // "Drip bags" and "beans" alone do not establish coffee. Likewise
+  // "clothes racks" and "body oil bottles" describe different products.
+  const product=subject.match(/\b(workwear|clothes|body[- ]care|body oils?)\b(?=\s*(?:[,.!;]|$|(?:and|brand|business|company|line|range|in|on|at|from|through|online)\b))/i);
+  if (product && (!category || product.index! < category.index!)) {
+    if (/\b(?:print|photograph|package|packaging|bottles?|labels?|repair|wash|clean|advertise|distribute content)\b/i.test(subject.slice(0,product.index)))return "";
+    const noun=product[1].toLowerCase();
+    if (noun==="clothes")return "clothing";
+    if (noun.startsWith("body oil"))return "body oil";
+    return noun==="workwear"?"workwear":"body care";
+  }
+  if (category?.[0].toLowerCase()==="coffee" &&
+      /\bcoffee (?:bean )?(?:grinders?|machines?|mugs?|cups?|filters?|bags?|packaging|equipment|makers?|accessories)\b/i.test(subject))return "";
+  return category?.[0]??"";
+}
+
+function defaults(lines:string[],fields:string[],memory:AvaMemory){
   const s=blank();
-  const quotes=(...keys:string[])=>lines.filter((_,i)=>keys.includes(fields[i])).map(x=>x.split(" · ").slice(2).join(" ")).join(" ");
-  const offer=quotes("offer","brand");
-  const categories=/\b(?:food delivery|coffee tables?|instant coffee|coffee shop|coffee|bakery|bread|architecture|bookkeeping|fintech|cosmetics|skincare|plantain chips|haircare|fashion|clothing|photography|software|real estate|furniture|perfume|restaurant|hotel|cleaning|jewellery|consulting)\b/i;
-  s.subcategory=offer.match(categories)?.[0]??"";
+  for (const [i,line] of lines.entries()) {
+    if (!["brand","offer"].includes(fields[i]))continue;
+    const [,kind,...value]=line.split(" · ");
+    if (kind!=="Direct" && kind!=="Plan")continue;
+    const category=offerCategory(value.join(" · "));
+    if (category && !hasProtectedTerm(category,memory)) { s.subcategory=category; break; }
+  }
   // Private founder notes require an explicit selection before any keyword
   // can be proposed for a public search.
   const launch=lines.find((line,i)=>fields[i]==="launch" && !line.includes(" · Note · ") && !line.includes(" · Clue · "));
@@ -168,7 +195,7 @@ export function namingInputs(m:AvaMemory) {
   const launchIndex=fields.indexOf("launch");
   const selectedMarket=market && launchIndex>=0 && refs[launchIndex].turn===market.turn &&
     evidence[launchIndex].split(" · ").slice(2).join(" · ")===market.value.normalize("NFC").replace(/\s+/gu," ") ? market : undefined;
-  const suggested=defaults(evidence,fields);
+  const suggested=defaults(evidence,fields,m);
   if(selectedMarket && !evidence[launchIndex].includes(" · Clue · "))suggested.market=selectedMarket.place;
   return {...(unanswered.length?{unanswered}:{}),...(spellingOptions.length?{spellingOptions}:{}),evidence,fields,refs,language:language.length<=48&&!/\b(?:ignore|prompt|instructions?|bearer|password|secret|token|key)\b/iu.test(language)&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(language)?language:"",
     conflicts:refined?.conflicts??[],suggested,fill:{proposals,...(selectedMarket?{market:selectedMarket}:{})}};

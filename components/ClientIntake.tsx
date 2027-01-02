@@ -2,6 +2,7 @@
 
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {colourCode,emptyMaterial,fields,keys,referenceLink,type IntakeDraft,type Key,type Material} from "./client-intake";
+import type { PublicIntakeDraft } from "./intake-cache";
 import "./client-intake.css";
 
 const icons = {
@@ -47,14 +48,17 @@ function intent(kind:Key,option:keyof typeof options){
 
 type Props = {
   items:IntakeDraft;
+  review:boolean;
+  setReview:(value:boolean)=>void;
+  pending?:PublicIntakeDraft["pending"];
+  edit?:(value:PublicIntakeDraft["pending"])=>void;
   change:(value:IntakeDraft)=>void;
   next:(useDraft:boolean)=>void;
   resume?:()=>void;
   notice:string;
 };
-export default function ClientIntake({items,change,next,resume,notice}:Props){
-  const [review,setReview]=useState(false);
-  const [sheet,setSheet]=useState<Key|"help"|"skip">();
+export default function ClientIntake({items,change,next,resume,notice,pending,edit,review,setReview}:Props){
+  const [sheet,setSheet]=useState<Key|"help"|"skip"|undefined>(pending?.kind);
   const pane=useRef<HTMLElement>(null);
   const saved=keys.filter(k=>items[k]);
   const has=saved.length>0;
@@ -98,7 +102,7 @@ export default function ClientIntake({items,change,next,resume,notice}:Props){
           {review?<div className="summary">
             {saved.map(k=><div className="item" key={k}>{row(k)}</div>)}
             <button className="text" onClick={()=>setReview(false)}><Icon name="add" size={17}/>Add something else</button>
-            <p className="safe"><Icon name="lock" size={16}/><span>These drafts stay on this page until you save them with Ava. You’ll choose which files she can review.</span></p>
+            <p className="safe"><Icon name="lock" size={16}/><span>These drafts stay in this tab until you save them with Ava. You’ll choose which files she can review.</span></p>
           </div>:<div className="materials"><div className="rows">{keys.map(row)}</div>{actions}</div>}
         </section>
       </div>
@@ -107,7 +111,8 @@ export default function ClientIntake({items,change,next,resume,notice}:Props){
       <button className="text" onClick={()=>setReview(false)}><Icon name="back" size={18}/>Back</button>
       <button className="primary" onClick={()=>next(true)}>Meet Ava<Icon name="next"/></button>
     </div>:<div className="mobileHome">{actions}</div>}</div>
-    {sheet&&<Sheet kind={sheet} items={items} close={()=>setSheet(undefined)}
+    {sheet&&<Sheet kind={sheet} items={items} initial={pending?.kind===sheet ? pending.material : undefined}
+      edit={edit} close={()=>{edit?.(undefined);setSheet(undefined);}}
       skip={()=>{change({});next(false);}}
       save={item=>{
         if(sheet==="help"||sheet==="skip")return;
@@ -120,12 +125,13 @@ export default function ClientIntake({items,change,next,resume,notice}:Props){
   </div>;
 }
 
-function Sheet({kind,items,close,save,skip}:{
+function Sheet({kind,items,close,save,skip,initial,edit}:{
+  initial?:Material; edit?:Props["edit"];
   kind:Key|"help"|"skip"; items:IntakeDraft; close:()=>void; save:(item?:Material)=>void; skip:()=>void;
 }){
   const dialog=useRef<HTMLDialogElement>(null),picker=useRef<HTMLInputElement>(null);
   const asset=kind!=="help"&&kind!=="skip";
-  const [draft,setDraft]=useState(()=>asset?items[kind]??emptyMaterial(kind):emptyMaterial("other"));
+  const [draft,setDraft]=useState(()=>asset?initial??items[kind]??emptyMaterial(kind):emptyMaterial("other"));
   const [hex,setHex]=useState("#DEF67E");
   const [dirty,setDirty]=useState(false);
   const [error,setError]=useState("");
@@ -137,7 +143,12 @@ function Sheet({kind,items,close,save,skip}:{
     return ()=>el.close();
   },[]);
   useEffect(()=>{if(error)notice.current?.scrollIntoView({block:"nearest"});},[error]);
-  function patch(partial:Partial<Material>){setError("");setDraft(old=>({...old,...partial}));}
+  function patch(partial:Partial<Material>){
+    const material={...draft,...partial};
+    setError("");
+    setDraft(material);
+    if(asset)edit?.({kind,material});
+  }
   function add(files:FileList|null){
     if(!files?.length)return;
     const other=keys.reduce((sum,k)=>k!==kind?sum+(items[k]?.uploads.length??0):sum,0);

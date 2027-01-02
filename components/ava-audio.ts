@@ -1,5 +1,8 @@
 "use client";
 
+import { AUDIO_LIMIT_SECONDS, AVA_CLOSING_LINE } from "../src/lib/ava-voice-policy";
+export { AUDIO_LIMIT_SECONDS };
+
 export type AudioPhase = "idle" | "listening" | "thinking" | "speaking";
 export type AudioEvent<State> =
   | { type: "text"; delta: string }
@@ -8,6 +11,7 @@ export type AudioEvent<State> =
 
 type Hooks<State> = {
   onPhase: (phase: AudioPhase) => void;
+  onAnswerStarted?: () => void;
   onWindow?: (remaining:number)=>void;
   onPlaybackBlocked?: (blocked:boolean)=>void;
   onQuiet?: (quiet:boolean)=>void;
@@ -19,11 +23,18 @@ type Hooks<State> = {
 };
 type Options = { consent: boolean; clientStream?: boolean; stream?:(state:unknown)=>number|null; greeting?: boolean; revision: number; token?: string | null; spelling?: string };
 const RATE = 24000;
-export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
 export const PAUSE_SECONDS = 0.65;
 const BYTES_PER_SECOND = RATE * 2;
 const QUIET_BYTES = PAUSE_SECONDS * BYTES_PER_SECOND;
+
+// Only an acknowledged, saved voice assessment can finish without PCM.
+// The UI can read the approved line using the device's voice after release.
+function savedWithoutPlayback(state:unknown) {
+  const receipts=(state as {receipts?:{mode:string;outcome:string}[]}|null)?.receipts;
+  const last=Array.isArray(receipts) ? receipts.at(-1) : null;
+  return last?.mode==="voice" && (last.outcome==="speech_drift" || last.outcome==="audio_interrupted");
+}
 
 // Local cue only. Silence never sends an answer or requests speech.
 // Playback, a pending save and speech each reset the quiet interval.
@@ -669,8 +680,9 @@ export class AvaAudio<State = unknown> {
         turn.input.set(data.bytes, turn.length);
         turn.length += data.bytes.length;
         this.hooks.onLevel(Math.min(1, data.rms * 6));
-        const waiting=turn.gate.waiting;
+        const waiting=turn.gate.waiting, heard=turn.gate.detected;
         const complete=turn.gate.frame(data.rms,data.bytes.length,data.bytes);
+        if (!heard && turn.gate.detected) this.hooks.onAnswerStarted?.();
         data.bytes.fill(0);
         if(waiting!==turn.gate.waiting)this.hooks.onHesitation?.(turn.gate.waiting);
         if(complete){
@@ -771,6 +783,7 @@ export class AvaAudio<State = unknown> {
           lead.fill(0);
           quiet(0);
           this.phase(turn,"listening");
+          this.hooks.onAnswerStarted?.();
           this.hooks.onWindow?.((INPUT_BYTES-turn.length)/48);
           // Before "done", wake is unset and flush is inert. Only the outer
           // loop with the next saved revision can open a new network stream.
@@ -806,6 +819,7 @@ export class AvaAudio<State = unknown> {
       if (started) {
         heardVoice=true;
         captured=turn.length;
+        this.hooks.onAnswerStarted?.();
         this.hooks.onWindow?.((INPUT_BYTES-turn.length)/48);
         wake?.();
       }
@@ -831,7 +845,7 @@ export class AvaAudio<State = unknown> {
     connectMic(turn.source,recorder.node,context);
     const saved=(state:State)=>{
       if (revision===null || !state || (state as {revision?:number}).revision!==revision+1) throw new Error();
-      revision=options.stream!(state);
+      revision=savedWithoutPlayback(state) ? null : options.stream!(state);
       if (revision===null) {
         accepting=false;
         discard();
@@ -915,7 +929,7 @@ export class AvaAudio<State = unknown> {
             if (event.type==="ready" && !ready && !started) {
               ready=true;
               readyAt=performance.now();
-              deadline(31000);
+              deadline(AUDIO_LIMIT_SECONDS*1000+6000);
               flush();
             } else if (event.type==="started" && sequence>0 && !started) {
               started=true;
@@ -938,7 +952,12 @@ export class AvaAudio<State = unknown> {
             } else if (event.type==="error") {
               return this.fail(turn,transcriptionNotice(event.code) || "Voice paused. Check the saved conversation before continuing.");
             } else if (!stopped) throw new Error();
-            else if (event.type==="heard" || event.type==="text") this.hooks.onEvent(event);
+            else if (event.type==="heard" || event.type==="text") {
+              // The closing statement invites no further input. A sound in
+              // the room must not interrupt the goodbye or start a new turn.
+              if (event.type==="text" && event.delta===AVA_CLOSING_LINE) discard();
+              this.hooks.onEvent(event);
+            }
             else if (event.type==="audio") {
               if (!received && lastVoice) turn.lastSpeech=lastVoice;
               if (!received) lastVoice=0;
@@ -947,7 +966,7 @@ export class AvaAudio<State = unknown> {
             } else if (event.type==="delivered" && received && options.clientStream &&
                 revision!==null && event.revision===revision+1) {
               listen();
-            } else if (event.type==="done" && received) {
+            } else if (event.type==="done" && (received || savedWithoutPlayback(event.state))) {
               complete=true;
               saved(event.state);
               savingPrevious=false;
@@ -1000,7 +1019,7 @@ export class AvaAudio<State = unknown> {
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8", { fatal: true });
       turn.output.connect(turn.context.destination);
-      let pending = "", complete = false;
+      let pending = "", complete = false, savedSilently=false;
       while (true) {
         const { value, done } = await reader.read();
         if (this.turn !== turn) return;
@@ -1026,17 +1045,18 @@ export class AvaAudio<State = unknown> {
             if (!turn.scheduled.size) this.prime(turn);
           }
           else if (event.type === "done" && event.state && typeof event.state === "object") {
+            savedSilently=savedWithoutPlayback(event.state) && event.state.revision===revision+1;
             turn.complete=complete = true;
             this.hooks.onEvent(event);
           } else throw new Error(); // Includes provider errors. Never surface raw upstream messages.
         }
         if (done) break;
       }
-      if (!complete || !turn.samples) throw new Error();
+      if (!complete || (!turn.samples && !savedSilently)) throw new Error();
       if (turn.scheduled.size) await new Promise<void>(resolve => { turn.drained = resolve; });
       if (this.turn === turn) this.cancel();
     } catch {
-      this.fail(turn, "Voice was interrupted. Check your saved conversation before trying again.");
+      this.fail(turn, "I couldn’t confirm the voice reply. Let’s check what was saved.");
     }
   }
 

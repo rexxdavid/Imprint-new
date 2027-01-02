@@ -1,6 +1,7 @@
 import { sql } from "./db";
 import type { AvaMemory } from "./ava-supervisor";
 import type { AvaReceipt } from "./ava-report";
+import { AUDIO_LIMIT_SECONDS } from "./ava-voice-policy";
 
 // Migration 016 already stores session-scoped JSON checkpoints. Assessment
 // keys are SHA-256 hex. These versioned keys cannot match those checkpoints.
@@ -101,7 +102,7 @@ export function lease(session:string,id:string,kind:"file"|"voice"|"write") {
     'attempts',(payload->>'attempts')::integer+$3::int,
     'voice_attempts',(payload->>'voice_attempts')::integer+$4::int,
     'lease',$2::text,'lease_until',now()+make_interval(secs => $5::int),'updated_at',now())
-    where ${whereState}`,[session,id,kind==="file"?0:1,kind==="voice"?1:0,kind==="file"?60:90]);
+    where ${whereState}`,[session,id,kind==="file"?0:1,kind==="voice"?1:0,kind==="file"?60:kind==="voice"?AUDIO_LIMIT_SECONDS+60:90]);
 }
 
 export async function releaseLease(session:string,id:string,memory?:AvaMemory,spoken?:string) {

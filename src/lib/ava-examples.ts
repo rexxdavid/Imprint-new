@@ -247,7 +247,9 @@ export function exampleClaim(question: string, text: string): boolean {
 // same reply. Never strip words out of the saved transcript.
 export function exampleEcho(question: string, text: string, fullAnswer=text): boolean {
   const { illustration, body, sample:phrase } = split(question);
-  if (!illustration) return false;
+  // A question tied to a real detail may need no invented example. Speech
+  // recognition can still echo the whole question back as an "answer".
+  if (!illustration) return !!fold(question) && fold(fullAnswer)===fold(question);
   const sample = fold(phrase);
   const words = fold(text);
   if (!words) return false;

@@ -5,7 +5,7 @@ import {usageFetch,estimateUsage,priceRules,providerUsage} from "./ai-usage";
 import {refinedBrief} from "./ava-refinement";
 import {originalSpan, assessmentFormat, cultureSource, extractionInstructions, supportedValue, validExtractionShape, type AvaExtraction, type ExtractionIntent} from "./ava-extraction";
 import { privateAvaText } from "./ava-privacy";
-import {reconcileLaunch,launchCorrection,launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
+import {currentExcerpt,reconcileLaunch,launchCorrection,launchExcerpt,reviewLaunch,uncertainValue,vagueAnswer} from "./ava-current";
 import {restrictedFields,restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey, avaRouteEnabled } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
@@ -25,6 +25,10 @@ export const MAX_AVA_COST_USD = 0.10;
 const overTurnBudget=(usd:number)=>!clientTesting()&&usd>MAX_AVA_COST_USD;
 const core = ["brand", "offer", "audience", "need", "difference", "launch", "price", "channels"];
 const identity = ["personality", "feeling", "values"];
+// The interview is for decisions only the founder can make. Practical
+// details can be volunteered at any point and never outrank these six.
+const objectives = ["offer","audience","need","difference","origin","vision"];
+const objective = (row:{field:string})=>objectives.includes(row.field);
 const MAX_COMPLETION = 2100;
 const MAX_PROMPT_BYTES = 28000;
 const MAX_QUESTION = 220;
@@ -82,6 +86,7 @@ export type AvaDNA = {
 };
 type AvaSpelling = {turn:number; kind:"brand"|"candidate"|"place"|"language"; heard:string; value?:string};
 export type AvaMemory = {
+  review?:import("./ava-reassessment").ReviewState;
   range?:import("./product-range").ProductRange;
   // Saved only on automatic wrap. No elapsed clock or forecast comes
   // from the browser, and this decision never marks a field confirmed.
@@ -233,12 +238,13 @@ const instructions = (compact: boolean) => [
   "Accept a reply in any order. The question is context, never a requirement. A founder asked about buyers may describe a product, a price, both, or neither. Save only what their words actually support, regardless of focus. Leave an unanswered field open. For a tangent use updates:[] and move on naturally. Never demand a matching answer. A request to repeat, simplify or change the question is not evidence. If a reply also contains useful facts, quote only those facts.",
   "latestAnswer is the ONLY source for update quotes. Copy an exact contiguous substring of latestAnswer.answer, at most 180 characters. Do not quote earlier turns, coverage, or Ava's question, combine separate sentences, paraphrase, or change punctuation. Before returning, check each quote against that exact source. A correction replaces earlier evidence; it does not need to repeat it. Update every affected field, retaining negation. Keep current facts and future ambitions in separate field updates with separate quotes. Mark a corrected field corrected even when its replacement establishes only an exclusion or a future plan; the server will classify the evidence conservatively.",
   "Allowed statuses: confirmed for explicitly stated present facts or preferences, planned for intentions, partial for vague or incomplete evidence, assumption for hypotheses, unknown for an acknowledged unknown, declined for boundaries, research for a question needing external evidence. Use contradiction for statements at odds with earlier evidence on that field. Only corrected can settle a conflict when the founder explicitly clarifies a fact. Mark future goals separately as planned. A refusal must close its field.",
-  "Aim for five minutes. Finish early only when the client asks or there are no useful questions left. Offer a chance to touch each applicable discovery area. One rich answer can cover many. Reassess importantBeforeAnswer after the latest updates. Give unexplored areas priority over improving earlier answers. Never end discovery on a percentage or because you have one proposal. Leave gaps visible. Respect unknowns, refusals and requests to move on.",
-  "Ask one simple question inspired by what the founder shared. Use words a first-time business owner would use with a friend. Ask directly about a real choice. For competition ask what the customer would buy if this were unavailable. For customer needs ask what they find difficult. For prices ask whether it feels like an everyday purchase or a treat. Avoid idioms and abstract comparisons. Explore the business and its origins, customers, alternatives, what makes it different, buying experience, markets and growth, values, personality, desired feelings and naming needs. Never press for private history. Only explore naming preferences when a new name is in scope. The app adds a short conversational example after the question. Supply only the question itself. Never absorb a question or illustrative example into the client’s facts or proposals.",
+  "Use the first five minutes to understand six things in any order: what people can get, who it helps, what they struggle with, why they would choose this, what made the founder start, and what they hope will change. Never read this list aloud. Reassess importantBeforeAnswer after the latest updates. A field someone was asked about is not necessarily answered. A useful follow-up beats a new topic. Leave prices, exact location and competitors until the essentials are clear. Never make them compulsory or ask a founder to do market research. Respect unknowns, refusals and requests to move on.",
+  "One answer can contain several facts. Read it clause by clause. Separate what they make from who buys it and what those buyers find hard. Record sales channels, customer prices and places when volunteered. Do not turn a customer's problem into proof of a difference. Ask how their solution helps in practice. For every ordinary field including offer, need and difference send intent other and value the empty string. Only launch, channels, price and roots can have a nonempty value.",
+  "Follow their train of thought. Pick one detail from the latest answer, or a still-current fact from coverage if the topic changes. Ask about the next thing you genuinely need to know. Use their short words for the product, person or moment when helpful. If they correct you, use only the new detail. If two meanings would change the brief, clear that up in one plain question. Let them answer freely. Never quiz them about the form, recap their answer or ask them to repeat an earlier choice. No invented examples, praise or private details. Questions are never evidence.",
   "Keep vague evidence partial. Resolve a real contradiction with one neutral question. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known. Accept a rough price tier without pressing for a number. For a combined buying question, quote the price and buying channel separately. If just one is given, update only that field.",
-  "clarification: leave empty while new areas remain. When only an essential gap remains, offer a single concrete question about an earlier unclear offer, buyer, need or reason to choose. An imperfect answer is fine. Never rephrase in a loop or press after a refusal.",
+  "clarification: offer one short, concrete follow-up when a missing detail would change a decision. An earlier answer may have explained several things. Ask only for what is still unclear. An imperfect answer is fine. Never rephrase in a loop or press after a refusal.",
   "Use launch for the starting or current market and reach for later expansion. Quote the latest positive place or online-only clause exactly, including accents. On correction mark launch corrected, quote the relevant clause and set value to the replacement alone. A hometown, supplier or childhood story is not evidence of launch. Never infer culture from geography. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
-  "questions: while discovery is still needed, " + (compact ? "supply just ONE short natural question, with at most one backup. Never list all open topics" : "supply THREE different independently usable alternatives") + " or as many open topics as remain. Only one will be spoken. First target the most urgent gap. Choose from still-missing importantBeforeAnswer fields, especially after corrections. A field you just marked confirmed, corrected, planned, unknown or declined cannot be asked again. Use each alternative's actual topic for its field key. Ask ONE short question, usually 6–12 words, at most 16 words, ending in ?. Connect it to a detail they shared. An occasional warm acknowledgment is fine when earned. Avoid repeated praise or filler. Sound interested, never formal. For example: What made you start with a serum? Who would you love to see using it? What would make them come back for more? Use the person’s own details, never import these examples. Avoid marketing terms and phrases like target market, differentiator, proposition, brand identity, product range or compromise on. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Show you listened through the question itself. Leave unverified spellings of spoken brand and place names out of questions and proposals. Quote a shorter, exact description when the name is uncertain. Never silently repair a name. Clarify a real contradiction first. Otherwise put the most natural next question first, mixing new discovery with earlier gaps. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
+  "questions: while discovery is still needed, " + (compact ? "supply just ONE short natural question, with at most one backup. Never list all open topics" : "supply THREE different independently usable alternatives") + " or as many open topics as remain. Only one will be spoken. Recheck importantBeforeAnswer after updates. Use each alternative's actual topic for its field key. Ask ONE short question in everyday English, usually 6–12 words, at most 16, ending in ?. Say who would buy it, not target market. Ask what they find hard, not pain points. Ask what they would use instead, not competitive landscape. Accept an area, a country, online only or no place yet. Leave unverified spellings of spoken brand and place names out of questions and proposals. Never silently repair a name. Clarify a real contradiction first. Otherwise put the most natural next question first. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
   "If nearEnd is true, prioritise the most valuable remaining gap. inExtension means at most two extra minutes, only for important actionable gaps. Ask just one productive question or close. If finish is true, close with no further question. Never imply approval.",
   "strategy: " + (compact ? "When a first pass is complete or nearly complete, include a grounded closing direction if possible. Otherwise while important gaps remain and you have a useful question, return the literal array \"strategy\":[] and no proposals." :
     "When there is support, include a concise closing proposal even if you suggest a question, so the interview can end now.") + " On completion, even for a rough idea, aim for two or three distinct options if evidence permits (maximum four). For each, suggest a specific action the founder could try in a real customer situation. Label possibilities as proposals. Never fill a quota by inventing facts. Reuse at least one specific content word from the cited evidence. Support EACH direction with confirmed, corrected or planned field keys. No invented competitors, claims, performance, prices or statistics. Never use a hypothesis as proof. Leave empty without supporting evidence.",
@@ -689,6 +695,69 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
     ? { ...row, status: "not_applicable" } : row);
 }
 
+// For choosing the next line only. This index is rebuilt from cited answers
+// after each turn. A question, an example or a model guess cannot seed it.
+function conversationContext(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceCheck[]=[]) {
+  const words = (text:string) => (text.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}]{3,}/gu) ?? [])
+    .filter(word=>!/^(?:the|and|but|this|that|for|with|our|your|who|what|when|where|how|are|their|have|has|would|could|will|want|like|make|sell|offer|people|someone|customers?|business|brand|product|first|start|use|buy|work|from|into|they|them|about|need|not|now|really|just|actually|meant)$/.test(word));
+  const current = new Map<string,number>();
+  const retired = new Set<string>();
+  const withdrawn = new Set<string>();
+  const replaced = new Set<number>();
+  const sources = new Map(turns.map(t=>[t.id,t]));
+  const latest = turns.at(-1);
+  let product = "", customer = "";
+  for (const row of coverage) {
+    if (!["confirmed","corrected","planned"].includes(row.status)) continue;
+    for (const e of row.evidence) {
+      const source=sources.get(e.turn);
+      if (!source || source.reviewRequired || !source.answer.includes(e.quote) ||
+          refusal.test(source.answer) || restrictedUse(source.answer) || unsafe(source.answer) || attachment.test(source.answer) ||
+          checks.some(c=>c.turn===e.turn || c.replyTurn===e.turn && c.status!=="clarified")) continue;
+      const text=currentExcerpt(row.field,e.quote,row.status==="corrected");
+      if (text!==e.quote) words(e.quote).forEach(w=>retired.add(w));
+      if (!text || /\b(?:never|no|not|private|confidential|maybe|might|possibly)\b/i.test(text)) continue;
+      if (["brand","offer","audience","need","difference","channels","feeling","values"].includes(row.field)) {
+        for (const word of words(text)) current.set(word,Math.max(current.get(word)??0,e.turn));
+      }
+      // Reuse only an intact customer phrase introduced by the founder.
+      if (row.field==="audience" && /^[\p{Ll}\p{M}–-]+(?: [\p{Ll}\p{M}–-]+){1,4}$/u.test(text) &&
+          /\b(?:for|serve|sell to|customers are|buyers are) $/i.test(source.answer.slice(0,source.answer.indexOf(text))) &&
+          !/\b(?:our|we|who|they|their|it|i|my|you|to|or|and|me|before|after|them)\b/i.test(text)) customer=text;
+      // Only reuse a short, intact product phrase. No stitched quotations,
+      // business names from audio, or guesses about ambiguous free speech.
+      if (row.field==="offer" && source===latest) {
+        const phrase=text.replace(/^(?:we|i) (?:make|sell|offer|provide|produce) /i,"").replace(/[.!]$/,"");
+        if (/\b(?:make|sell|offer|provide|produce) $/i.test(source.answer.slice(0,source.answer.indexOf(phrase))) &&
+            /^[\p{Ll}\p{M}–-]+(?: [\p{Ll}\p{M}–-]+){1,5}$/u.test(phrase) &&
+            !/\b(?:i|you|we|they|my|your|our|is|are|it|has|that|this|or|for|in|to|from|with|at|on|by|also|sell|make|provide|deliver|want|can|do|have|need|just|only|first)\b/i.test(phrase)) product=phrase;
+      }
+    }
+  }
+  // Keep the original words in the local transcript. A later correction
+  // or withdrawal must also retire the old detail from Ava's questions.
+  for (const t of turns) for (const old of t.assessment) {
+    const row=coverage.find(r=>r.field===old.field);
+    if (!row || old.status==="declined") continue;
+    for (const e of old.evidence) {
+      if (e.turn!==t.id || row.evidence.some(now=>now.turn===t.id && now.quote===e.quote)) continue;
+      replaced.add(t.id);
+      words(e.quote).forEach(w=>retired.add(w));
+      if (row.status==="declined") words(e.quote).forEach(w=>withdrawn.add(w));
+    }
+  }
+  return {
+    replaced, product, customer,
+    mentionsOld: (text:string) => words(text).some(w=>withdrawn.has(w) || (retired.has(w) && !current.has(w))),
+    mentionsWithdrawal: (text:string) => words(text).some(w=>withdrawn.has(w)),
+    relevance: (text:string) => {
+      const matches=words(text).filter(w=>current.has(w));
+      if (matches.length<2 && (matches[0]?.length??0)<5) return 0;
+      return matches.some(w=>current.get(w)===latest?.id) ? 2 : 1;
+    },
+  };
+}
+
 function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[], notes: Notes, importantOnly: boolean, avoid?:string, scope?:AvaCoverage[]): Candidate | null {
   const normalize = (s: string) => s.toLowerCase().replace(/[^\p{Letter}\p{Number}]+/gu, " ").trim();
   const gaps = importantGaps(coverage,turns);
@@ -708,7 +777,7 @@ function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[
     if (!/^[^?？\r\n]+[?？]$/.test(question) || question.split(/\s+/).length > (scope ? 16 : 29) || prior.has(normalize(withoutExample(question)))) return false;
     if (/(?:^|[.!]\s*)(?:anything else|what else(?: should i know)?|any final thoughts|(?:can|could|would) you (?:tell me more|elaborate)|what about your values|are you sure)\s*\?$/i.test(question) ||
         /\b(?:and|also)\s+(?:who|what|when|where|why|how)\b/i.test(question)) return false;
-    if ((scope && /\b(?:compromise on|non[- ]?negotiables?|marketing|target (?:audience|market|demographic)|differentiators?|proposition|market segments?|pain points?|demographics?|positioning|brand (?:identity|pillars?|equity|attributes?)|product range|customer journey|touchpoints?|archetype|unique selling point|USP)\b/i.test(question)) ||
+    if ((scope && /\b(?:compromise on|non[- ]?negotiables?|marketing|target (?:audience|market|demographic)|differentiators?|proposition|market segments?|pain points?|demographics?|positioning|brand (?:identity|pillars?|equity|attributes?)|product range|customer journey|touchpoints?|archetype|unique selling point|USP|B2[BC]|ROI|KPIs?|moneti[sz]\w*|revenue streams?|go[- ]to[- ]market|competitive (?:advantage|landscape)|personas?|resonate|leverage|articulate|utili[sz]e|purchase decisions?)\b/i.test(question)) ||
         unsafe(question) || /\b(?:e-?mail|for example|for instance|someone might say)\b/i.test(question)) return false;
     if (notes && (materialConflict(question, notes) || repeatsContext(question, notes))) return false;
     if (named && /\b(?:name|naming|rename|names)\b/i.test(question)) return false;
@@ -719,9 +788,8 @@ function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[
   if (conflict) {
     // Preserve both sources. Clarifying is more useful than stepping over a conflict.
     const proposed = safe.find(option => option.field === conflict.field);
-    if (proposed) return proposed;
-    const label = FIELD_LABELS[conflict.field].toLowerCase();
-    const question = "I may have misunderstood " + label + ". What should I treat as current?";
+    if (proposed) return {field:proposed.field,question:proposed.question.trim()};
+    const question = simpler[conflict.field] ?? "I may have got that wrong. What did you mean?";
     if (!prior.has(normalize(withoutExample(question)))) return { field: conflict.field, question };
   }
   if (!safe.length) return null;
@@ -745,11 +813,11 @@ function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[
 const conversation: Record<string, string[]> = {
   offer:["What would you love people to try first?", "What would I be able to buy or book?"],
   audience:["Who did you have in mind when you started?", "Who would you love to see using it?"],
-  need:["What problem would you like to solve for them?", "What’s the tricky bit you’d make easier for them?"],
+  need:["What do they find hard right now?", "What would you like to make easier for them?"],
   difference:["What would make someone choose you?", "What would make them come back for more?"],
-  launch:["Where would you like to launch first?", "Which city would you like to start in?"],
+  launch:["Where would you like to start?", "Where would you like to sell first?"],
   channels:["How would someone place an order?", "How would I order from you?"],
-  price:["Would you call it affordable, high-end, or somewhere in between?"],
+  price:["Would people buy it every day or as a treat?"],
   personality:["Who should you sound like when you talk to customers?"],
   feeling:["How would you love people to feel afterwards?"],
   values:["What matters most in how you treat customers?"],
@@ -759,8 +827,8 @@ const conversation: Record<string, string[]> = {
 // customer, location or price the founder hasn't given us.
 const simpler: Record<string,string> = {
   brand:"What does your business do?", offer:"What can someone buy or book with you?",
-  founder:"What experience brought you to this idea?", origin:"What gave you the idea?",
-  launch:"Where will you start?", reach:"Where might you expand later?",
+  founder:"What led you to start this?", origin:"What gave you the idea?",
+  launch:"Where will you start?", reach:"Where might you sell later?",
   audience:"Who is one person you’d like to help?", need:"What is hard for them right now?",
   difference:"What would they notice that’s different about yours?", competitors:"Who would they buy from if yours wasn’t available?",
   price:"Would people see it as affordable, expensive or somewhere in between?",
@@ -791,12 +859,15 @@ function restate(memory:AvaMemory, cue:Cue, notes:Notes): Candidate | null {
 export function spokenChoices(memory: AvaMemory): Candidate[] {
   if (memory.done || memory.materials || memory.startingFromScratch || (!approvedClientRuntime() && memory.turns.length >= MAX_AVA_TURNS - 2) ||
       memory.voiceChecks?.some(c=>c.status==="pending") ||
-      memory.coverage.some(c=>c.status==="contradiction")) return [];
+      // Once a product or buyer is known, use the same assessed question
+      // as streaming voice and text. The early audio script has no history.
+      memory.coverage.some(c=>c.status==="contradiction" ||
+        (["offer","audience"].includes(c.field) && c.evidence.length))) return [];
   const gaps = importantGaps(memory.coverage,memory.turns);
   if (gaps.length < 3) return [];
   const possible: Candidate[] = [];
   for (const [field,lines] of Object.entries(conversation)) {
-    if (field === memory.focus || !gaps.some(c=>c.field===field && c.status==="missing") ||
+    if (!objectives.includes(field) || field === memory.focus || !gaps.some(c=>c.field===field && c.status==="missing") ||
         memory.turns.some(t=>t.focus===field)) continue;
     const question = withExample(field,lines[memory.turns.length % lines.length],0,100);
     if (question.length>100 || question===withoutExample(question) ||
@@ -821,7 +892,7 @@ export function ordinarySpeech(memory:AvaMemory, answer:string) {
 export function acceptSpoken(memory:AvaMemory, selected:Candidate) {
   if (memory.done || navigation(memory.turns.at(-1)?.answer ?? "") || memory.voiceChecks?.some(c=>c.status==="pending") ||
       memory.coverage.some(c=>c.status==="contradiction")) return false;
-  if (!conversation[selected.field]?.some(line=>withExample(selected.field,line,0,100)===selected.question) ||
+  if (!objectives.includes(selected.field) || !conversation[selected.field]?.some(line=>withExample(selected.field,line,0,100)===selected.question) ||
       !importantGaps(memory.coverage,memory.turns).some(c=>c.field===selected.field && (c.status==="missing" || c.status==="partial")) ||
       memory.turns.some(t=>t.question===selected.question || t.focus===selected.field)) return false;
   memory.focus = selected.field;
@@ -929,8 +1000,8 @@ function draft(coverage: AvaCoverage[], directions: Direction[], materials: AvaM
 // the other field was answered. This also works across reloads and mode changes.
 type Anchor = keyof typeof paired;
 const anchors = Object.keys(paired) as Anchor[];
-const order = ["brand","offer","audience","need","difference","launch","price","channels",
-  "values","personality","feeling","naming","origin","founder","competitors","reach","vision",
+const order = [...objectives,"brand","values","personality","feeling","naming","launch","price","channels",
+  "founder","competitors","reach",
   "ideas","admired","style","roots","limits"];
 
 
@@ -1014,27 +1085,34 @@ function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceC
   const conflicts = open.filter(row=>row.status==="contradiction");
   const fresh = open.filter(row=>row.status==="missing" && !invited.has(row.field))
     .sort((a,b)=>order.indexOf(a.field)-order.indexOf(b.field));
-  // Once every relevant topic has had a chance, ask one concrete follow-up
-  // per actionable gap, including when only half a paired question was answered.
-  const revisit = fresh.length ? [] : open.filter(row=>{
+  // An invitation is not an answer. After one turn on a different topic
+  // we can make one concrete attempt to fill an important gap. A founder
+  // boundary, a voice dispute or a request to move on always takes priority.
+  const revisit = open.filter(row=>{
+    if (fresh.length && (!objective(row) || navigation(turns.at(-1)?.answer ?? ""))) return false;
     const {field,status}=row;
     if (field===turns.at(-1)?.focus || status==="contradiction" || field==="roots" ||
         (field==="naming" && namingOpen)) return false;
     const asked = turns.filter(t=>invitedFields([t],checks).has(field));
-    if (asked.length>1 || asked.some(t=>navigation(t.answer) || t.reviewRequired ||
+    if (asked.length>1 || asked.some(t=>navigation(t.answer) ||
+        (t.reviewRequired && (!objective(row) || restrictedUse(t.answer) || unsafe(t.answer) || exampleEcho(t.question,t.answer))) ||
+        checks.some(c=>c.turn===t.id && c.status!=="clarified") ||
         refusal.test(t.answer) || unknownAnswer.test(t.answer.trim()) ||
         t.assessment.some(r=>r.field===t.focus && ["unknown","declined"].includes(r.status)))) return false;
     // The origin and ideas prompts explicitly accept either part. Do not
     // solicit the same anecdote or list again or invent a second answer.
     if (status==="missing" && asked.some(t=>(field==="founder" && t.focus==="origin") ||
         (field==="admired" && t.focus==="ideas"))) return false;
+    if (status==="missing" && objective(row) && asked.length===1 && asked[0].reviewRequired) return true;
     if (status==="missing") return asked.length===1 &&
       (core.includes(field) || field==="naming" || row.area>15 || Object.hasOwn(paired,asked[0].focus)) &&
       asked[0].assessment.some(r=>r.field!==field && ["confirmed","corrected","planned","partial","assumption"].includes(r.status));
-    return core.includes(field) && !row.evidence.some(e=>asked.some(t=>e.turn<t.id));
+    return (core.includes(field) || objective(row)) && !row.evidence.some(e=>asked.some(t=>e.turn<t.id));
   });
   if (inExtension) revisit.sort((a,b)=>order.indexOf(a.field)-order.indexOf(b.field));
-  return {fresh, revisit, available:[...new Set([...conflicts,...pending,...fresh,...revisit])]};
+  const choices=[...new Set([...pending,...revisit.filter(objective),...fresh,...revisit])];
+  const priority=choices.filter(objective);
+  return {fresh, revisit, available:[...new Set([...conflicts,...priority,...choices])]};
 }
 
 // Closing Review is written and separate from the time-limited transcript.
@@ -1042,19 +1120,23 @@ function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceC
 const extraPrompts:Record<string,string> = {
   brand:"What would you tell a friend about your business?",
   offer:"What would a customer come to you for?",
-  audience:"Who would be most glad to find you?",
-  need:"What is one problem your customer faces?",
-  difference:"What would a customer notice about your way of doing things?",
+  audience:"Who would come to you first?",
+  need:"What’s hard for them today?",
+  difference:"What do you do differently?",
   origin:"What first gave you the idea for this business?",
   competitors:"Who else could they buy from?",
-  launch:"Where do you serve customers first?",
+  launch:"Where would you start selling?",
   channels:"How would a new customer order from you?",
-  price:"How should your prices feel compared with other options?",
+  price:"How would you describe your prices?",
   values:"How do you want customers to be treated?",
   personality:"What would your brand sound like talking to a customer?",
   feeling:"How should someone feel after buying from you?",
   naming:"What, if anything, needs a new name?",
 };
+
+export function validReviewedAnswer(answer:unknown):answer is string {
+  return plain(answer,MAX_AVA_ANSWER) && !unsafe(answer) && !attachment.test(answer);
+}
 
 export function declinedClosingAnswer(answer:string) {
   return refusal.test(answer)||restrictedUse(answer)||navigation(answer)?.cue==="skip";
@@ -1150,8 +1232,20 @@ function priorityQuestion(m:AvaMemory,seconds:number,observed:number):AvaMemory 
       navigation(last.answer) || last.reviewRequired || m.voiceChecks?.some(c=>c.status==="pending") ||
       m.coverage.some(r=>r.status==="contradiction") || !hasMeaningfulAnswer(m)) return m;
   const invited=invitedFields(m.turns,m.voiceChecks);
+  if (m.focus===last.focus && objectives.includes(m.focus) &&
+      last.assessment.some(row=>row.field===m.focus && row.status==="partial")) return m;
   const missing=(field:string)=>!invited.has(field) && m.coverage.some(r=>r.field===field && r.status==="missing");
   const ask=(focus:string,body:string)=>({...m,focus,question:withExample(focus,body)});
+  // Keep a useful question in the founder's own words. Older saved
+  // sessions can still point to a commercial detail ahead of a real gap.
+  const gaps=discoveryPlan(m.coverage,m.turns,m.voiceChecks,true,m.startingFromScratch).available.filter(objective);
+  if (gaps.length) {
+    if (gaps.some(r=>r.field===m.focus) || m.focus==="roots") return m;
+    const selected=breadthQuestion({fresh:gaps.filter(r=>!invited.has(r.field)),available:gaps,revisit:[]},
+      [],()=>true,m.coverage,m.turns,materialEvidence(m.materials),m.voiceChecks??[]);
+    if (selected) return {...m,focus:selected.field,question:selected.question};
+    return m;
+  }
   // Establish what is sold and for whom before asking how it is bought.
   // Do not replace a clarification, a rephrase or a deliberately skipped topic.
   const basics=["brand","offer","audience","need","difference"];
@@ -1184,7 +1278,7 @@ export function paceInterview(next:AvaMemory,remainingMs:number):AvaMemory {
   const answerWords=recent.reduce((sum,t)=>sum+words(t.answer),0)/recent.length;
   const voice=last.mode==="voice";
   const reading=words(next.question)*60/(voice?150:200);
-  const responding=voice?Math.min(25,2+answerWords*60/130):answerWords*60/35;
+  const responding=voice?Math.min(60,2+answerWords*60/130):answerWords*60/35;
   // Asking for one place no longer invites a long expansion plan.
   const shortPlace=next.focus==="launch" && withoutExample(next.question)===launchOnly;
   const shortPair=next.focus==="price" && withoutExample(next.question)===quickBuyingQuestion;
@@ -1199,6 +1293,14 @@ export function paceInterview(next:AvaMemory,remainingMs:number):AvaMemory {
   // Keep a smaller allowance for a necessary clarification. An incomplete
   // decision still goes to review if there is no room to ask it safely.
   if(seconds>estimate+(urgent?10:25))return next;
+  // At seven minutes we stop asking. A reply that has begun can finish,
+  // so a long previous reply is not a reason to lose the final minute.
+  // Drop the example to leave room for an answer. Never reopen a skip.
+  const short=withoutExample(next.question);
+  if (seconds>=25 && short && words(short)<=16 && (voice || hasMeaningfulAnswer(next)) &&
+      (objectives.includes(next.focus) || urgent) && next.coverage.some(row=>row.field===next.focus && actionable(row,next.turns))) {
+    return short===next.question ? next : {...next,question:short};
+  }
   const review=voiceReview(next,undefined,true);
   return {...next,done:true,question:"",focus:"",
     ...(review.checks.length?{voiceChecks:review.checks}:{}),
@@ -1229,26 +1331,149 @@ export function validateTopUp(memory:AvaMemory, answers:unknown, corrections:Can
   return changed ? [...saved.values()] : undefined;
 }
 
+// Apply the same language and correction checks to a clarification as to
+// the first question. A provider-supplied field label alone is insufficient.
+function usableSuggestions(options:Candidate[],context:ReturnType<typeof conversationContext>) {
+  return options.filter(q=>{
+    if (!plain(q?.question,MAX_QUESTION) || context.mentionsOld(q.question) ||
+        /\b(?:exactly|be more specific|be specific|must answer)\b/i.test(q.question) ||
+        /\b(?:and|also)\s+(?:can|could|do|did|would|will|are|is)\s+/i.test(q.question) ||
+        /\b(?:amazing|awesome|fantastic|great answer|love that|thanks for sharing|that sounds great)\b/i.test(q.question)) return false;
+    const question=q.question.trim();
+    if (/^who(?:(?: is| are|['’]s) (?:this for|it for|your (?:ideal )?(?:customers?|buyers?))| (?:buys|uses|orders) your)\b/i.test(question)) return q.field==="audience";
+    if (/^where (?:are you|will you|do you|would you like to) (?:based|start|launch|starting|launching)\b/i.test(question)) return q.field==="launch";
+    if (/^how much (?:is|do|does|will|would)\b/i.test(question)) return q.field==="price";
+    if (/^what (?:do you (?:make|sell|offer)|can (?:i|someone|people) (?:buy|book))\b/i.test(question)) return q.field==="offer";
+    return true;
+  });
+}
+
 function breadthQuestion(plan: ReturnType<typeof discoveryPlan>, options:Candidate[],
-  allow:(q:Candidate)=>boolean, coverage:AvaCoverage[], turns:AvaTurn[], notes:Notes, avoid?:string) {
+  allow:(q:Candidate)=>boolean, coverage:AvaCoverage[], turns:AvaTurn[], notes:Notes, checks:AvaVoiceCheck[], avoid?:string) {
   const {fresh,available} = plan;
+  const context=conversationContext(coverage,turns,checks);
   const candidates = (list:Candidate[]) => followUp(coverage,turns,list.filter(allow),notes,true,avoid,available);
-  // Keep a good contextual question whenever possible. If the provider tries
-  // to close early or presses the same point, draw from the untouched areas.
+  const heard=(q:Candidate)=>context.relevance(q.question);
+  const suggestions=usableSuggestions(options,context);
+  suggestions.sort((a,b)=>heard(b)-heard(a));
+  // Prefer a grounded question that resolves a decision over ticking off
+  // a new topic. Never quote unverified words back to the founder.
   const fallback = available.flatMap(({field})=>{
     const lines = fresh.some(row=>row.field===field) ?
       [...(conversation[field] ?? []),simpler[field]] : [simpler[field],extraPrompts[field],...(conversation[field] ?? [])];
     return lines.filter(Boolean).map(question=>({field,question}));
   });
   // Do not let a secondary preference displace an unanswered customer need.
-  const essential=(q:{field:string})=>core.includes(q?.field);
-  const primary=(plan.revisit.some(essential) || available.some(essential)) && !available.some(r=>r.status==="contradiction") ?
-    candidates(options.filter(essential)) ?? candidates(fallback.filter(essential)) : null;
-  const pick = primary ?? candidates(options) ?? candidates(fallback);
+  const essential=(q:{field:string})=>available.some(objective) ? objectives.includes(q?.field) : core.includes(q?.field);
+  const contextual:Candidate[]=[];
+  if (context.product && fresh.some(r=>r.field==="audience"))
+    contextual.push({field:"audience",question:"Who did you have in mind for "+context.product+"?"});
+  if (context.customer) {
+    if (fresh.some(r=>r.field==="need")) contextual.push({field:"need",question:"What do "+context.customer+" find hard right now?"});
+    else if (fresh.some(r=>r.field==="difference")) contextual.push({field:"difference",question:"What would make "+context.customer+" choose you?"});
+  }
+  const repair=plan.revisit.filter(objective).filter(row=>turns.some(t=>t.focus===row.field && t.reviewRequired));
+  const repairable=(q:Candidate)=>repair.some(row=>row.field===q.field);
+  const primary=available.some(essential) && !available.some(r=>r.status==="contradiction") ?
+    candidates(suggestions.filter(repairable)) ?? candidates(fallback.filter(repairable)) ??
+    candidates(suggestions.filter(q=>essential(q) && heard(q))) ?? candidates(contextual.filter(q=>!context.mentionsOld(q.question))) ??
+      candidates(suggestions.filter(essential)) ?? candidates(fallback.filter(essential)) : null;
+  const pick = primary ?? candidates(suggestions) ?? candidates(fallback);
+  // A concrete reference does the work of the example. Appending a fictional
+  // buyer, product or use here can distract from what they actually said.
+  if (pick && heard(pick) && !available.some(r=>r.status==="contradiction")) return {...pick,grounded:true};
   if (!pick || !fresh.some(row=>row.field===pick.field)) return pick;
   const group = anchors.find(key=>(pick.field===key || pick.field===paired[key]) &&
     [key,paired[key]].every(f=>fresh.some(row=>row.field===f)));
   return group ? candidates([{field:group,question:groupQuestions[group]}]) ?? pick : pick;
+}
+
+// Recover only explicitly linked clauses when a model omits part of a
+// compound answer. These are candidates, subject to the same span, privacy,
+// voice, refusal and example checks as provider updates. No attribution from
+// a prompt, no single-word guesses and no overriding earlier decisions.
+function completeEvidence(memory:AvaMemory,turn:AvaTurn,data:Assessment) {
+  const {answer}=turn;
+  if (unsafe(answer) || restrictedUse(answer) || attachment.test(answer) || refusal.test(answer) ||
+      navigation(answer) || uncertainValue(answer) || tentativeness.test(answer) ||
+      /[?？]|\b(?:never|no|not|don['’]t|isn['’]t|can['’]t|or|instead|except|actually|meant|private|confidential|if|example|previously|used to)\b/i.test(answer))
+    return data.updates;
+  const occupied=new Set([...data.updates.map(u=>u.field),...(data.rejectedFields??[]).map(r=>r.field)]);
+  const updates=[...data.updates];
+  const recovered=new Map<string,Update>();
+  const add=(field:string,quote:string,intent:ExtractionIntent="other",value="")=>{
+    if (occupied.has(field) || !memory.coverage.some(row=>row.field===field && row.status==="missing")) return;
+    if (recovered.has(field)) { recovered.delete(field); occupied.add(field); return; }
+    if (!plain(quote,180) || originalSpan(answer,quote)!==quote || vagueAnswer(field,quote)) return;
+    const item:Update={field,quote,status:"confirmed",intent,value};
+    if (validExtractionShape(item,answer) && (!value || supportedValue(item,answer))) recovered.set(field,item);
+  };
+  const possibleOutlet=(text:string)=>!/\b(?:supplier|support|cost|marketing|except|when|but|for|and|to|(?:week|mon|tues|wednes|thurs|fri|satur|sun)days?|weekends?|holidays?|mornings?|evenings?|nights?|seasons?|occasion|credit|request|demand|sale|approval)\b/i.test(text);
+  for (const sentence of answer.split(/[.!?;]+(?:\s+|$)|\n/).map(s=>s.trim())) {
+    if (!sentence || plan.test(sentence)) continue;
+    // A stated audience and their problem are distinct from a claim that
+    // the offer solves it. The latter needs an answer from the founder.
+    const who=sentence.match(/^(?:we|i) (?:make|sell|offer|provide|produce|design|create|roast|bake) (.{2,90}?) for ([\p{L}\p{M} ’'–-]{2,60}?) who ((?:struggle|need|want|find it hard|have trouble) .{2,140})$/iu);
+    if (who) {
+      const [,offer,audience,need]=who;
+      add("brand",sentence.slice(0,sentence.search(/ for /i)));
+      add("offer",offer);
+      add("audience",audience);
+      add("need",need);
+      const tier=offer.match(/^(affordable|mid[- ]range|low[- ]cost|budget[- ]friendly)\b/i)?.[1];
+      if (tier) add("price",offer,"price",tier);
+    }
+    const purchase=sentence.match(/^(budget|affordable|mid[- ]range|premium|luxury|low[- ]cost|budget[- ]friendly|\p{Sc}\s*\d+(?:[.,]\d+)*),? (?:mostly |mainly )?(?:through|via|on) ([\p{L}\p{M} ’'–-]{2,65})$/iu);
+    if (purchase && possibleOutlet(purchase[2])) {
+      for (const field of ["price","channels"] as const) {
+        const value=purchase[field==="price"?1:2];
+        const index=updates.findIndex(u=>u.field===field);
+        if (index<0) { add(field,sentence,field,value); continue; }
+        // Two copies of the whole sentence are not independent citations.
+        // Narrow each one only if the words and the role are unambiguous.
+        const prev=updates[index];
+        if (prev.status!=="confirmed" || prev.quote.replace(/[.!;]+$/,"")!==sentence ||
+            (prev.intent && (prev.intent!==field || prev.value!==prev.quote))) continue;
+        const item={...prev,intent:field,value};
+        if (validExtractionShape(item,answer) && supportedValue(item,answer)) updates[index]=item;
+      }
+    }
+    const selling=sentence.match(/^(?:we|i) (?:currently |now )?(?:sell|take orders) (?:through|via|on) ([\p{L}\p{M} ’'–-]{2,65}?)(?: and (?:deliver|ship) (?:in|across|throughout|within) ([\p{L}\p{M} ’'–-]{2,65}))?$/iu);
+    if (selling && possibleOutlet(selling[1])) {
+      add("channels",sentence,"channels",selling[1]);
+      if (selling[2]) add("launch",sentence,"place",selling[2]);
+    }
+  }
+  return [...updates,...recovered.values()];
+}
+
+// Replay one reviewed answer in transcript order. The caller supplies the
+// preceding state, never the final coverage (which may include corrections).
+// Do not import old assessments, strategic copy, raw provider data or usage.
+export function reviewAvaEvidence(memory:AvaMemory,source:AvaTurn,updates:unknown=[]):AvaMemory {
+  const {id,mode,focus,question,answer,timestamp}=source;
+  const turn:AvaTurn={id,mode,focus,question,answer,timestamp,assessment:[]};
+  const privacy=restrictedUse(answer);
+  let data:Assessment={updates:[],questions:[],strategy:[]};
+  if (!plain(answer,MAX_AVA_ANSWER) || unsafe(answer) || attachment.test(answer) || privacy ||
+      exampleEcho(question,answer) || greeting.test(answer.trim()) || stop.test(answer.trim())) {
+    turn.reviewRequired=true;
+    if (privacy) data.updates=restrictedFields(answer,focus).map(field=>({field,status:"declined",quote:"",intent:"uncertain",value:""}));
+  } else if (Array.isArray(updates) && updates.length) {
+    try { data=validate({...data,updates},turn); }
+    catch (err) {
+      if (!(err instanceof AvaSupervisorError || err instanceof FormatError)) throw err;
+      turn.reviewRequired=true;
+    }
+  }
+  const next=applyAssessment({...memory,question,focus},turn,false,data,null,false,true);
+  const reviewed=next.turns.at(-1);
+  if (source.reviewRequired && reviewed && !reviewed.assessment.length) reviewed.reviewRequired=true;
+  return next;
+}
+
+export function finalizeReviewedAva(m:AvaMemory,proposals:AvaDNA["proposals"]):AvaMemory {
+  return applyAssessment(m,undefined,true,{updates:[],questions:[],strategy:proposals},null,false,true);
 }
 
 function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean, data: Assessment, receipt: AvaUsage | null, inExtension: boolean, keepAnswer: boolean): AvaMemory {
@@ -1265,7 +1490,7 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
   // A decline or retraction never contributes a positive fact. It must
   // survive even if its supporting quote also includes a navigation cue.
   const candidates = turn && !turn.reviewRequired && !onlyCommand && !review.replying
-    ? reconcileLaunch(turn.answer,data.updates,turn.focus) : data.updates;
+    ? reconcileLaunch(turn.answer,keepAnswer ? completeEvidence(memory,turn,data) : data.updates,turn.focus) : data.updates;
   const eligible = candidates.filter(u=>u.intent && (u.status==="declined" ||
     u.intent==="uncertain" && ["unknown","corrected"].includes(u.status)) || review.allow(u) &&
     (!turn || (!exampleEcho(turn.question,u.quote,turn.answer) && !exampleClaim(turn.question,u.quote))) &&
@@ -1319,6 +1544,16 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     .filter(q=>!detour || q?.field!==turn?.focus);
   const avoid = request ? turn?.focus : undefined;
   const repeatOpen = again && coverage.some(r=>r.field===again.field && actionable(r,turns)) ? again : null;
+  // The general plan defers a recently asked topic. Keep a single concrete
+  // clarification in context when the first answer raised a useful detail.
+  let clarify: (Candidate & {grounded:true}) | undefined;
+  if (plan && !request && focused.length && objectives.includes(focused[0].field) &&
+      !coverage.some(r=>r.status==="contradiction") && !review.checks.some(c=>c.status==="pending")) {
+    const scope=coverage.filter(r=>r.field===focused[0].field && actionable(r,turns));
+    const safe=usableSuggestions(focused.filter(clearOfDisputes),conversationContext(coverage,turns,review.checks));
+    const ask=followUp(coverage,turns,safe,notes,true,undefined,scope);
+    if(ask)clarify={...ask,grounded:true};
+  }
   // Finish an explicit cultural clarification in context. Unprompted
   // preference questions can wait until the business essentials are covered.
   const namingCandidate=plan && !request && !review.replying ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
@@ -1326,8 +1561,8 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     !plan?.available.some(r=>core.includes(r.field))) ? namingCandidate : undefined;
   const choice = finish ? null : review.prompt ? {
     field: review.prompt.kinds.includes("vision") ? "vision" : "difference", question: review.prompt.question,
-  } : repeatOpen ?? namingNext ?? (ready ? null : plan ?
-    breadthQuestion(plan,options,clearOfDisputes,coverage,turns,notes,avoid) :
+  } : repeatOpen ?? clarify ?? namingNext ?? (ready ? null : plan ?
+    breadthQuestion(plan,options,clearOfDisputes,coverage,turns,notes,review.checks,avoid) :
     followUp(coverage, turns, options, notes, inExtension || identityOnly,avoid));
   // A provider may finish with a supported draft and no more useful questions.
   // Preserve that turn and surface residual uncertainty.
@@ -1354,7 +1589,8 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     ...(memory.startingFromScratch ? {startingFromScratch:true} : {}),
     ...(review.checks.length ? { voiceChecks: review.checks } : {}),
     turns, coverage, question: choice && key ?
-      withExample(key,choice.question,turns.filter(t=>t.focus===choice.field).length) : "", focus: choice?.field ?? "",
+      ("grounded" in choice && choice.grounded ? choice.question :
+      withExample(key,choice.question,turns.filter(t=>t.focus===choice.field).length)) : "", focus: choice?.field ?? "",
     done: !choice, dna: choice ? null : draft(coverage, data.strategy, memory.materials, turns, review, keepAnswer),
     usage,
   };
@@ -1368,14 +1604,18 @@ function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean
   // other cited spans from mixed turns available through coverage.
   const declined=new Set(memory.coverage.filter(r=>r.status==="declined").map(r=>r.field));
   const withdrawn=new Set(memory.turns.filter(t=>t.assessment.some(r=>declined.has(r.field))).map(t=>t.id));
+  const context=conversationContext(memory.coverage,memory.turns,memory.voiceChecks);
   const turns = (turn ? [...memory.turns, turn] : memory.turns).map(({ id, mode, question, answer, assessment, reviewRequired }) => ({
-    id, mode, question:withoutExample(question), answer: reviewRequired || withheld.has(id) ? "[transcript only, awaiting human review]" : withdrawn.has(id) || assessment.some(row => row.status === "declined") ||
+    id, mode, question:context.mentionsOld(withoutExample(question)) ? "[earlier question]" : withoutExample(question),
+    answer: reviewRequired || withheld.has(id) ? "[transcript only, awaiting human review]" : withdrawn.has(id) || assessment.some(row => row.status === "declined") ||
       memory.voiceChecks?.some(c => c.replyTurn === id && c.status === "declined") ? "[declined]" :
+      context.replaced.has(id) ? "[see current evidence]" :
       memory.voiceChecks?.some(c => c.turn === id || (c.replyTurn === id && c.status !== "clarified")) ?
         "[unclear speech, rely on independently cited fields only]" : answer,
   }));
   const coverage = memory.coverage.map(({ field, status, evidence }) => ({
-    field, status, evidence: status === "declined" ? [] : evidence.filter(e=>!withheld.has(e.turn)).slice(status === "contradiction" ? -2 : -1),
+    field, status, evidence: status === "declined" ? [] : evidence.filter(e=>!withheld.has(e.turn) &&
+      !context.mentionsWithdrawal(e.quote)).slice(status === "contradiction" ? -2 : -1),
   }));
   const materials = materialEvidence(memory.materials);
   const assetQuestions = memory.materials ? [...new Set(decisions(memory.materials, turn ? [...memory.turns, turn] : memory.turns, memory.voiceChecks)

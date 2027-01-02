@@ -883,7 +883,7 @@ test("a short spoken question must still be open after assessment",()=>{
   assert.equal(acceptSpoken(m,options[1]),false);
 });
 
-test("voice and text keep grounded updates when optional strategy is omitted or extra suggestions arrive", async t=>{
+test("valid evidence survives omitted optional strategy and excess suggestions in both modes", async t=>{
   const {reply,calls}=gateway(t);
   const data={updates:[update("brand",brand)],strategy:undefined,questions:Array(6).fill(audience)};
   reply(data);
@@ -893,8 +893,9 @@ test("voice and text keep grounded updates when optional strategy is omitted or 
   assert.equal(m.coverage.find(c=>c.field==="brand")?.status,"confirmed");
   assert.equal(m.dna,null);
   reply(data);
-  const typed=await supervise(initialMemory(),brand,"write");
-  assert.equal(typed.coverage.find(c=>c.field==="brand")?.status,"confirmed");
+  const written=await supervise(initialMemory(),brand,"write");
+  assert.deepEqual(written.coverage,m.coverage);
+  assert.equal(written.question,m.question);
   assert.equal(calls.length,2);
 });
 
@@ -1245,7 +1246,7 @@ test("a detour can return to the unanswered topic once without forcing a checkli
   assert.equal(calls.length,3);
 });
 
-test("A grounded proposal and high readiness cannot end discovery with an untouched practical area",async t=>{
+test("Ava prioritizes the reason for starting over price and competitors even with a strong preliminary draft",async t=>{
   const {reply}=gateway(t,true);
   const almost=complete.filter(u=>u.field!=="price");
   const quote=almost.map(u=>u.quote).join(" ");
@@ -1253,14 +1254,14 @@ test("A grounded proposal and high readiness cannot end discovery with an untouc
   for (const proposals of [strategy,[{...strategy[0],proposal:"Reach 99% of buyers."}]]) {
     reply({updates:almost,questions:[price],strategy:proposals});
     const unfinished=await supervise(initialMemory(),quote,"voice");
-    assert.equal(unfinished.focus,"price");
-    assert.equal(questionBody(unfinished.question),price.question);
+    assert.equal(unfinished.focus,"origin");
+    assert.equal(questionBody(unfinished.question),groupQuestions.origin);
     assert.ok(!unfinished.done && unfinished.dna===null);
     assert.equal(unfinished.coverage.find(r=>r.field==="price")?.status,"missing");
   }
   reply({updates:complete,questions:[{field:"competitors",question:"Who else makes this?"}],strategy});
   const full=await supervise(initialMemory(),detailed,"write");
-  assert.ok(!full.done && full.focus==="competitors");
+  assert.ok(!full.done && full.focus==="origin");
   assert.equal(full.coverage.find(r=>r.field==="competitors")?.status,"missing");
   reply({strategy});
   const end=await supervise(full,"","write",true);
@@ -1841,7 +1842,7 @@ test("legacy private turns and their citations stay out of subsequent provider c
   assert.match(context,/We sell hand woven fabrics/);
 });
 
-test("paired buying prompts cannot turn one shared excerpt into two facts",async t=>{
+test("paired buying prompts split explicit roles but leave a shared ambiguous excerpt unresolved",async t=>{
   const {reply}=gateway(t,true);
   const row=initialMemory();
   row.focus="price";
@@ -1849,7 +1850,12 @@ test("paired buying prompts cannot turn one shared excerpt into two facts",async
   const text="Mid-range, mostly through our website.";
   reply({updates:[update("price",text),update("channels",text)]});
   const next=await supervise(row,text,"write",false,undefined,false,false,false,true);
-  assert.ok(next.coverage.filter(r=>["price","channels"].includes(r.field)).every(r=>r.status==="partial"));
+  assert.equal(next.coverage.find(r=>r.field==="price")?.evidence[0].quote,"Mid-range");
+  assert.equal(next.coverage.find(r=>r.field==="channels")?.evidence[0].quote,"our website");
+  const vague="Everyday through the usual places.";
+  reply({updates:[update("price",vague),update("channels",vague)]});
+  const held=await supervise(row,vague,"write",false,undefined,false,false,false,true);
+  assert.ok(held.coverage.filter(r=>["price","channels"].includes(r.field)).every(r=>r.status==="partial"));
   reply({updates:[update("price","Mid-range"),update("channels","through our website")]});
   const separate=await supervise(row,text,"write",false,undefined,false,false,false,true);
   for(const f of ["price","channels"]) assert.equal(separate.coverage.find(r=>r.field===f)?.status,"confirmed");

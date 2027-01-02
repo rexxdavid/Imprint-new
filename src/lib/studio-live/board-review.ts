@@ -13,6 +13,17 @@ const criteria={
   integration:"Explain how the chosen presentation connects the idea, imagery and actual uses. One object can do several jobs. Fail missing coverage, stray prompts, technical credits or unapproved devices."
 };
 const fields=Object.keys(criteria) as (keyof typeof criteria)[];
+export type BoardIssue=keyof typeof criteria|"posts";
+// Keep failed observations out of prompts, admin exports and user-visible
+// errors. Only the names of the failed checks may guide a later review.
+export function boardIssues(values:unknown):BoardIssue[]{
+  return Array.isArray(values)?[...fields,"posts" as const].filter(field=>values.includes(field)):[];
+}
+export class BoardReviewRequired extends Error{
+  constructor(readonly issues:BoardIssue[]){
+    super("board_review_required");
+  }
+}
 const record=(properties:Record<string,unknown>)=>({
   type:"object",additionalProperties:false,properties,required:Object.keys(properties)
 });
@@ -43,6 +54,11 @@ function shape(raw:unknown,keys:string[]):raw is Record<string,unknown>{
 export function readBoardReview(raw:unknown,social:boolean){
   check(typeof social==="boolean"&&shape(raw,[...fields,"posts"]));
   check(Array.isArray(raw.posts)&&raw.posts.length===(social?3:0));
+  const declined=(value:unknown)=>shape(value,["pass","seen"])&&value.pass===false;
+  const advisory=(field:keyof typeof criteria)=>field==="coherence"||field==="specificity";
+  const issues:BoardIssue[]=fields.filter(k=>!advisory(k)&&declined(raw[k]));
+  if(raw.posts.some(declined))issues.push("posts");
+  if(issues.length)throw new BoardReviewRequired(issues);
   const seen=new Set<string>();
   // The founder can prefer a coherent but familiar direction. Explicit
   // identity, product or coverage failures cannot authorize production.
@@ -57,6 +73,6 @@ export function readBoardReview(raw:unknown,social:boolean){
     seen.add(key);
     return {pass:value.pass,seen:line};
   }
-  const checks=Object.fromEntries(fields.map(key=>[key,read(raw[key],key==="coherence"||key==="specificity")])) as Record<keyof typeof criteria,ReturnType<typeof read>>;
+  const checks=Object.fromEntries(fields.map(key=>[key,read(raw[key],advisory(key))])) as Record<keyof typeof criteria,ReturnType<typeof read>>;
   return {...checks,posts:Array.from(raw.posts,post=>read(post))};
 }

@@ -1,3 +1,4 @@
+import type {BoardIssue} from "./board-review";
 // Server domain logic. Resolve the authenticated project and current approval on
 // every write and download. Persist with a revision compare-and-swap in the same
 // transaction as any job enqueue. Never accept a snapshot or worker event over HTTP.
@@ -9,7 +10,7 @@ export type Moodboard = Readonly<{
   /** Private direction for the accepted composition. Never sent to the reading UI. */
   direction?: string;
   /** Private marker for new integrated campaigns. Old signed decisions remain readable. */
-  boardCampaign?:{social:boolean;habits:import("./board-presentation").BoardHabits;overlaps?:string[]};
+  boardCampaign?:{social:boolean;habits:import("./board-presentation").BoardHabits;overlaps?:string[];memoryDigest?:string};
   opening?: string; feeling?:string;
   id: string; title: string; story: string; asset: Asset; lock: StudioLock;
   /** Fingerprint of the decoded RGB proof, independent of PNG encoding. */
@@ -35,7 +36,7 @@ export type StudioClientEvent =
   | { type: "request_change"; applicationId: string; note: string }
   | { type: "approve"; inspected?: true };
 export type StudioEvent = StudioClientEvent
-  | { type: "review_board" }
+  | { type: "review_board"; issues?:BoardIssue[] }
   | { type: "plan"; plan: MediaPlan }
   | { type: "applications"; applications: readonly Application[] }
   | { type: "revise"; application: Application }
@@ -51,6 +52,8 @@ export type StudioState = Readonly<{
   boards: readonly Moodboard[];
   selectedBoardId?: string;
   heldBoardId?:string;
+  /** Last failed checks for each artwork, within this edition only. */
+  boardFeedback?:readonly {boardId:string;issues:BoardIssue[]}[];
   plan?: MediaPlan;
   applications?: readonly Application[];
   changes: readonly Readonly<{ applicationId: string; note: string }>[];
@@ -134,9 +137,12 @@ export function advanceStudio(
       // A different board invalidates the treatment and all downstream work.
       return next({stage: "planning", heldBoardId:undefined, selectedBoardId: event.boardId, plan: undefined,
         applications: undefined, changes: [], approvalRevision: undefined, pdf: undefined});
-    case "review_board":
+    case "review_board": {
       check(stage==="planning"&&state.selectedBoardId&&boards.some(b=>b.id===state.selectedBoardId&&b.boardCampaign),"selection_required");
-      return next({stage:"boards",heldBoardId:state.selectedBoardId,selectedBoardId:undefined,plan:undefined});
+      const prior=state.boardFeedback?.filter(b=>b.boardId!==state.selectedBoardId)??[];
+      return next({stage:"boards",heldBoardId:state.selectedBoardId,selectedBoardId:undefined,plan:undefined,
+        ...(event.issues?.length?{boardFeedback:[...prior,{boardId:state.selectedBoardId,issues:event.issues}]}:{})});
+    }
     case "plan":
       check(stage === "planning", "selection_required");
       source(event.plan);

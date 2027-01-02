@@ -18,8 +18,10 @@ import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
 import { paceInterview, topUpQuestions, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
-import { closingMemory, closingReadiness, closingCorrections, saveClosingAnswers, savePendingSpellings } from "./ava-closing-review";
+import {reassessInterview, nextReviewQuestion, answerReviewQuestion} from "./ava-reassessment";
+import { closingMemory, closingCorrections, saveClosingAnswers, savePendingSpellings } from "./ava-closing-review";
 import { readSpellingHeader } from "./ava-spelling";
+import { AUDIO_LIMIT_SECONDS, AVA_CLOSING_LINE, FINAL_ANSWER_GRACE_MS } from "./ava-voice-policy";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
 type Owner = Identity & { semantic_consent: boolean; semantic_consent_revision: number };
@@ -65,6 +67,25 @@ function hardDeadline(row: Row) {
   return deadline(row) + (row.memory.done ? 0 : wrapWindow);
 }
 
+const maxPcmBytes = AUDIO_LIMIT_SECONDS * 48_000;
+
+// The receipt for a spoken question grants exactly one final answer. A
+// cancellation, mode change or another reservation cannot recreate it.
+function finalAnswerUntil(s:Snapshot, receipts:Awaited<ReturnType<typeof store.receiptsFor>>) {
+  const {row,owner} = s;
+  const prior = receipts.at(-1);
+  if (!owner.live_ava || !row.expires_at || row.busy || row.lease || row.memory.done ||
+      !row.memory.question || effectiveMode(s)!=="voice" || !prior ||
+      prior.revision+1!==row.revision || !["opening","voice"].includes(prior.mode) ||
+      !["complete","speech_drift","audio_interrupted"].includes(prior.outcome) || !prior.ended_at) return null;
+  const end = hardDeadline(row);
+  // Include playback of an already approved question if synthesis straddled
+  // the deadline. Anchor the allowance to the receipt, never to page reload.
+  const delivered = new Date(prior.ended_at).getTime();
+  if (!Number.isFinite(delivered) || !(new Date(prior.started_at).getTime()<end)) return null;
+  return new Date(Math.max(end,delivered)+FINAL_ANSWER_GRACE_MS);
+}
+
 export async function snapshot(token: string, lock = false, create = false): Promise<Snapshot> {
   const [owner] = await sql<Owner>(`select s.id,s.respondent_name,s.respondent_email,s.semantic_consent,
     s.semantic_consent_revision,l.label as link_label,${clientProjection} from sessions s join links l on s.link_id=l.id
@@ -89,6 +110,12 @@ async function completedState(s:Snapshot){
   return state(s);
 }
 
+// A later stage binds to the interview revision. A stale tab must never
+// silently replace the evidence under a direction, name or identity.
+async function reviewLocked(id:string){
+  const rows=await sql("select 1 from discovery_assessment_groups where session_id=$1 and group_no=3 and evidence_key in ('strategy:v1:direction','naming:v1:studio','identity:v1:state','identity:v1:logo-review') limit 1",[id]);
+  return !!rows.length;
+}
 export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
@@ -98,19 +125,39 @@ export async function state(s: Snapshot) {
     memory:semantic && !row.busy && !row.lease ? closingMemory(row.memory) : row.memory,
     topUp:semantic && !row.busy && !row.lease ? topUpQuestions(row.memory) : [],
     ...(semantic && row.memory.done && !row.busy && !row.lease
-      ? {closing:closingReadiness(row.memory),corrections:closingCorrections(row.memory)} : {}),
+      ? {reviewLocked:await reviewLocked(owner.id),reviewQuestion:nextReviewQuestion(row.memory),
+         corrections:closingCorrections(row.memory)} : {}),
     topUpSaved:!!row.memory.topUp?.length,
-    spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
+    spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null,
+    finalAnswerUntil:finalAnswerUntil(s,receipts), receipts };
 }
 
 const reviewClosed=(s:Snapshot)=>s.row.memory.done || (micCheck(s) && s.row.attempts >= (remainingSlots(s)||3));
 
+const reviewActions=["editAnswer","reassess","clarify","spellings","topup","range"];
 async function preferences(token: string, body: Body) {
   return transaction(async () => {
-    const s = await snapshot(token,true,body.action!=="spellings" && body.action!=="topup" && body.action!=="range");
+    const review=typeof body.action==="string"&&reviewActions.includes(body.action);
+    const s = await snapshot(token,true,!review);
     const {owner,row} = s;
     if (body.revision !== row.revision) return bad("stale_revision");
-    if (body.action === "topup") {
+    if(review&&consented(s)&&await reviewLocked(owner.id))return bad("review_locked");
+    if(body.action==="editAnswer"||body.action==="reassess"||body.action==="clarify"){
+      if(!consented(s))return bad("consent_required",403);
+      if(row.busy||row.lease||!row.memory.done||!row.memory.turns.length)return bad("review_unavailable");
+      const fields=body.action==="editAnswer"?["turn","answer"]:body.action==="clarify"?["field","answer"]:[];
+      if(Object.keys(body).some(k=>!["action","revision",...fields].includes(k))||fields.some(k=>!Object.hasOwn(body,k)))
+        return bad("invalid_review",400);
+      if(body.action==="editAnswer"&&(!Number.isSafeInteger(body.turn)||typeof body.answer!=="string"))
+        return bad("invalid_review",400);
+      if(typeof body.answer==="string"&&privateAvaText(body.answer))return bad("private_answer",400);
+      if(body.action==="reassess"&&row.memory.review?.checked)return completedState(s);
+      const next=body.action==="clarify"?answerReviewQuestion(row.memory,body.field,body.answer):
+        reassessInterview(row.memory,body.action==="editAnswer"?{turn:Number(body.turn),answer:String(body.answer)}:undefined);
+      if(!next)return bad("invalid_review",400);
+      await store.replaceIntake(owner.id,next);
+      await sql("update sessions set updated_at=now() where id=$1",[owner.id]);
+    } else if (body.action === "topup") {
       // A written correction uses the same lease and consent checks on every
       // revision, without reopening the voice clock or making a provider call.
       if (!consented(s)) return bad("consent_required",403);
@@ -202,7 +249,7 @@ async function voiceSlots(s:Snapshot) {
   if (rows.length!==1) return bad("spend_limit",429);
   return before+row.voice_attempts+1;
 }
-async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor, submittedAt:number) {
+async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor, submittedAt:number,recordedBytes=0) {
   const id = typeof body.id === "string" ? body.id.toLowerCase() : body.id;
   if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return bad("request_id",400);
   return transaction(async () => {
@@ -238,7 +285,13 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (finish && !row.memory.turns.length) return bad("answer_required",400);
     if (!finish && effectiveMode(s) !== (voice ? "voice" : "write")) return bad("switch_mode");
     const hardEnd = hardDeadline(row);
-    if (!finish && submittedAt >= hardEnd) return bad("time_limit");
+    if (!finish && submittedAt >= hardEnd) {
+      const until = voice && !intro ? finalAnswerUntil(s,await store.receiptsFor(owner.id)) : null;
+      // Streaming opens at speech onset. A recorded utterance arrives only
+      // after its final syllable, so also allow its bounded capture interval.
+      const recordedMs = streaming ? 0 : recordedBytes/48;
+      if (!until || submittedAt >= until.getTime() + recordedMs) return bad("time_limit");
+    }
     if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
     if (!await store.beginReceipt(owner.id,id,row.revision,intro?"opening":voice?"voice":finish?"finish":"write")) return bad("duplicate");
     // Only isolated QA has a test allowance. Live attempts still get a receipt,
@@ -341,10 +394,10 @@ async function saveMaterials(token: string, visitor: Visitor, revision: unknown,
 // The private proxy is HTTP/1.1. One open response carries events back to the
 // browser. Ordered finite POSTs feed that answer's one authenticated socket.
 // No frame can create a reservation or select a different provider.
-function microphone(a:Attempt, signal:AbortSignal, cancel:AbortController, expires:number) {
+function microphone(a:Attempt, signal:AbortSignal, cancel:AbortController) {
   let sequence=0, total=0, ended=false, wake:(()=>void)|undefined;
   const queue:Buffer[]=[];
-  const started=Date.now();
+  let started=0;
   // Production checks the live meter before "ready". Starting the six-second
   // packet watchdog before that check can cancel a valid eight-second lookup.
   let watchdog:ReturnType<typeof setTimeout>|undefined;
@@ -360,13 +413,14 @@ function microphone(a:Attempt, signal:AbortSignal, cancel:AbortController, expir
     id:a.id, revision:a.revision, close,
     arm() {
       signal.throwIfAborted();
+      started=Date.now();
       watchdog=setTimeout(()=>cancel.abort(),6000);
     },
     push(seq:number,data:Buffer) {
       if (ended) { data.fill(0); return false; }
       const now=Date.now();
-      if (signal.aborted || now>=expires || now-started>31000 || seq!==sequence ||
-          data.length<960 || data.length%480 || total+data.length>1200000 || queue.length>=80 ||
+      if (signal.aborted || now-started>AUDIO_LIMIT_SECONDS*1000+6000 || seq!==sequence ||
+          data.length<960 || data.length%480 || total+data.length>maxPcmBytes || queue.length>=80 ||
           total+data.length > (now-started+8000)*48) {
         data.fill(0); cancel.abort(); return bad("invalid_frame",409);
       }
@@ -385,7 +439,6 @@ function microphone(a:Attempt, signal:AbortSignal, cancel:AbortController, expir
         if (ended) break;
         const b=queue.shift()!;
         try {
-          if (Date.now()>=expires) return bad("time_limit");
           await recheck(a);
           if (!ended && !signal.aborted) yield b;
         } finally { b.fill(0); }
@@ -452,7 +505,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         if (request.body && (await bounded(request,1)).length) return bad("invalid_frame",400);
         body.stream=true;
       } else {
-        audio = await bounded(request,1200000);
+        audio = await bounded(request,maxPcmBytes);
         if (audio.length<12000 || audio.length%2) return bad("audio_length",400);
       }
       const names = readSpellingHeader(request.headers.get("x-ava-terms"));
@@ -467,7 +520,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
       }
       if (bytes.length > 8192 && body.action!=="topup" && body.action!=="range") return bad("too_large",413);
-      if (body.action==="topup" || body.action==="range" || body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
+      if (typeof body.action==="string" && reviewActions.includes(body.action) || body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
       }
       if (body.action === "opening") {
@@ -481,16 +534,16 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           if (!await clientBudget()) return bad("spend_limit",429);
           const prefix = "Welcome to IMPRINT. I’m Ava, your brand strategist. ";
           const script = memory.question.startsWith(prefix) ? memory.question : prefix + memory.question;
-          const gate = async () => {
+          const gate = async (issued=false) => {
             const fresh = await recheck(a);
             signal.throwIfAborted();
-            if (effectiveMode(fresh) !== "voice" || Date.now() >= hardEnd) return bad("opening_closed");
+            if (effectiveMode(fresh) !== "voice" || (!issued && Date.now() >= hardEnd)) return bad("opening_closed");
           };
           await gate();
           closeConversation(a.session);
           const result = await withUsageContext({engine:"ava",sessionId:a.session,runId:a.id},()=>realtimeOpening(script,signal,gate,{session:a.session,revision:a.revision,streaming}));
           usage.push(result.usage);
-          await gate();
+          await gate(true);
           if (!result.usage.matchedScript || !result.pcm) return bad("speech_drift",502);
           const saved = await settle(a,usage,"complete",memory,result.reply);
           if (!saved) return bad("opening_closed");
@@ -513,12 +566,12 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       else if (privateAvaText(body.text)) return bad("private_answer",400);
     }
 
-    const {attempt:a,memory,finish,checkOnly,softEnd,hardEnd,lastCheck,lastVoiceSlot,streaming} = await reserve(token,body,voice,visitor,submittedAt);
+    const {attempt:a,memory,finish,checkOnly,softEnd,hardEnd,lastCheck,lastVoiceSlot,streaming} = await reserve(token,body,voice,visitor,submittedAt,audio?.length);
     const cancel = new AbortController();
-    const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
+    const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(streaming ? AUDIO_LIMIT_SECONDS*1000+50_000 : 75000)]);
     jobs.set(a.session,cancel);
     const usage:unknown[] = [];
-    const feed=streaming ? microphone(a,signal,cancel,hardEnd) : undefined;
+    const feed=streaming ? microphone(a,signal,cancel) : undefined;
     const execute = async (send:(data:Body)=>void) => {
       let next:AvaMemory | undefined;
       let reply:string|undefined;
@@ -549,22 +602,20 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
               throw error;
             }
           }
-          // Use the remaining server time *after* analysis, including provider
-          // latency. Direct speech already selected a question before analysis
-          // and is only enabled in the opening minutes.
-          if (!checkOnly && !direct) next=paceInterview(next,hardEnd-Date.now());
           // Locally handled requests to clarify or repeat add no model usage.
           usage.push(...next.usage.slice(memory.usage.length));
           await recheck(a);
-          if (next.pacing) return "I’ve saved your answers. Let’s review your brief. You can add details in writing.";
-          return next.question || "Thank you for sharing this with me. Your draft is ready to review together.";
+          // Include provider and consent-check latency before offering a
+          // question. Only the isolated microphone exercise may speculate.
+          if (!checkOnly && !direct) next=paceInterview(next,hardEnd-Date.now());
+          return next.done ? AVA_CLOSING_LINE : next.question;
         };
         if (audio || feed) {
           await recheck(a);
           // A continuous reply must reflect the actual request, including a change
           // of topic or a request to rephrase. Wait for assessment before speech
           // so a speculative question cannot override it or require a second call.
-          const options = !streaming && Date.now()<softEnd-wrapWindow ? spokenChoices(memory) : [];
+          const options = checkOnly && !streaming && Date.now()<softEnd-wrapWindow ? spokenChoices(memory) : [];
           if (feed) {
             feed.arm();
             feeds.set(a.session,feed);
@@ -581,7 +632,6 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             direct: options.length ? {questions:options.map(q=>q.question),allow:t=>ordinarySpeech(memory,t)} : undefined,
             beforeTransfer: async () => {
               await recheck(a); signal.throwIfAborted();
-              if (streaming && Date.now()>=hardEnd) return bad("time_limit");
             },
             onDelivered: lastCheck || request.headers.get("x-ava-local")!=="1" ? undefined : async () => {
               const checked = await recheck(a);
@@ -600,7 +650,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             onText: delta => send({type:"text",delta}),
           }));
           if (privateAvaText(result.reply)) return bad("realtime_unapproved_line",502);
-          reply = result.reply;
+          reply = result.usage.matchedScript ? result.reply : undefined;
           usage.push(result.usage);
           if (!result.usage.matchedScript) outcome = "speech_drift";
           if (result.usage.directSpeech) {
@@ -618,11 +668,12 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         if (assessment) await (assessment as Promise<string>).catch(()=>{});
         if (supervisorFailure?.usage) usage.push(supervisorFailure.usage);
         const problem = sanitized(supervisorFailure ?? error);
-        // A validated turn still belongs to the founder if the voice output
-        // disconnects. Recovery shows the saved text and flags the failed audio.
+        // An approved transcript is still a successful answer if narration
+        // fails. Return the saved revision so the device can read it locally
+        // without a retry, a second inference or a misleading interruption.
         if (next && voice && !reply) {
           const saved = await settle(a,usage,"audio_interrupted",next).catch(()=>undefined);
-          if (saved) throw problem;
+          if (saved) return saved;
         }
         const cancelled=feed && !detected && !assessment && signal.aborted;
         await settle(a,usage,cancelled ? "listening_cancelled" : problem.code).catch(()=>undefined);
